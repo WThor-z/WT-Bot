@@ -1,0 +1,18 @@
+# Local development notes and reference checkouts
+/labs/
+/refs/
+
+# Editor and development environment
+/.codex-attachments/
+/.openidea/
+.idea/
+.vscode/
+.DS_Store
+
+# Local configuration and signing keys
+local.properties
+.env
+.env.*
+!.env.example
+*.jks
+*.keystore

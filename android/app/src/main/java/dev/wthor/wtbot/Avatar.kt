@@ -1,0 +1,104 @@
+package dev.wthor.wtbot
+
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.scale
+import androidx.compose.ui.graphics.vector.PathParser
+import androidx.compose.ui.unit.dp
+
+// Each portrait uses the same 100-unit viewport, from the title bar to the large profile.
+private class Panorama(val sky: Brush, val paint: DrawScope.() -> Unit)
+
+private fun sky(top: Long, horizon: Long) = Brush.verticalGradient(
+    listOf(Color(top), Color(horizon)), endY = 66f,
+)
+
+private fun DrawScope.disc(x: Int, y: Int, radius: Int, color: Long) {
+    drawCircle(Color(color), radius.toFloat(), Offset(x.toFloat(), y.toFloat()))
+}
+
+private fun landscape(palette: Brush, content: Landscape.() -> Unit): Panorama {
+    val layers = Landscape().apply(content).layers
+    return Panorama(palette) { layers.forEach { it() } }
+}
+
+private class Landscape {
+    val layers = mutableListOf<DrawScope.() -> Unit>()
+    fun sun(x: Int, y: Int, radius: Int, color: Long = 0xFFFFF8D9) {
+        layers.add { disc(x, y, radius, color) }
+    }
+
+    fun layer(color: Long, data: String) {
+        val path = PathParser().parsePathString(data).toPath()
+        layers.add { drawPath(path, Color(color)) }
+    }
+}
+
+private val islands by lazy {
+    mapOf(
+        "isle" to landscape(sky(0xFF7ABBDC, 0xFFFFF2D6)) {
+            sun(33, 34, 12)
+            layer(0xFF7CA6AB, "M0 44Q15 45 22 52L40 59L72 46L92 51L100 40V67H0Z")
+            layer(0xFF5894AC, "M0 57H100V100H0Z")
+            layer(0xFF2C6782, "M0 70Q44 75 100 64V100H0Z")
+            layer(0xFF47849D, "M0 84L87 78L35 88L0 89Z")
+            layer(0xFF275550, "M100 31L91 39L86 38L79 49L74 50L69 56L60 57L53 62H100Z")
+            layer(0xFFFFFEF2, "M45 38L45 69H25L43 42ZM48 47L59 69H48ZM22 72H61L55 77H30Z")
+            layer(0xFFADC1BA, "M27 81H52L32 83M46 87H63L53 89Z")
+        },
+        "club" to landscape(sky(0xFFF4AF76, 0xFFFFE6AD)) {
+            sun(62, 42, 21)
+            layer(0xFFD6915D, "M0 45L14 40L24 47L33 46L54 56L72 52L100 42V100H0Z")
+            layer(0xFFAE624A, "M0 60L21 55L38 61L64 64L83 54L100 58V100H0Z")
+            layer(0xFF774849, "M0 57Q13 62 34 70L83 83L100 100H0Z")
+            layer(0xFF513640, "M100 62Q47 79 15 100H100Z")
+            layer(0xFF513640, "M17 24Q22 24 26 28Q30 25 35 26Q29 27 26 32Q23 27 17 24ZM32 19Q37 18 40 21Q43 18 48 19Q43 20 40 24Q38 21 32 19Z")
+        },
+        "leaf" to landscape(sky(0xFFA9C6BD, 0xFFF2EFCB)) {
+            sun(57, 37, 14)
+            layer(0xFF93B0A1, "M0 27Q18 28 48 50L100 60V100H0Z")
+            layer(0xFF689786, "M0 70Q47 61 78 38L100 31V100H0Z")
+            layer(0xFF417866, "M0 44Q30 48 52 72L100 85V100H0Z")
+            layer(0xFF245045, "M0 97L41 82L40 79L46 70H43L49 57L54 70H51L57 78L61 76L54 76L63 62H58L67 47H63L71 26L78 47H75L84 62H79L86 69L91 56L100 65V100H0Z")
+            layer(0xFF143D3D, "M0 64L12 54L16 68H14L23 79L18 80L53 94L100 98V100H0Z")
+        },
+        "lens" to landscape(sky(0xFFE8B1A9, 0xFFFCE6D7)) {
+            sun(44, 42, 22, 0xFFDC6E59)
+            layer(0xFFB08794, "M0 40L13 45L24 55L40 58L62 49L75 45L88 48L100 45V65H0Z")
+            layer(0xFF795A78, "M0 49Q16 61 26 59L55 65L77 54L100 51V80H0Z")
+            layer(0xFFEAABB1, "M0 65H100V100H0Z")
+            layer(0xFFF9D8B5, "M17 67H75L31 70ZM25 73L56 72L51 76ZM24 82L65 79L40 83L61 88L27 86Z")
+            layer(0xFF4C405E, "M100 44L87 49L72 66H86L75 72H100ZM0 61L22 67L30 74H0ZM0 78L68 98L100 90V100H0Z")
+        },
+        "code" to landscape(sky(0xFF192839, 0xFF7891AE)) {
+            sun(63, 27, 11, 0xFFF9E8CA)
+            sun(22, 34, 2)
+            sun(43, 16, 1)
+            sun(79, 41, 1)
+            layer(0xFF586F8E, "M0 48L23 44L45 57L77 39L100 58V100H0Z")
+            layer(0xFF2D4765, "M0 76L37 34L74 75L100 60V100H0Z")
+            layer(0xFFCED9E0, "M19 55L37 34L49 48L41 45L38 56L32 49Z")
+            layer(0xFF1B314B, "M0 60Q29 73 46 87L84 53L100 51V100H0Z")
+            layer(0xFF102539, "M0 91L21 79L83 96L100 78V100H0Z")
+        },
+    )
+}
+
+@Composable
+fun Avatar(id: String, size: Int = 42) {
+    val art = islands.getValue(id)
+    Canvas(Modifier.size(size.dp).clip(CircleShape)) {
+        scale(this.size.width / 100f, pivot = Offset.Zero) {
+            drawRect(brush = art.sky, size = androidx.compose.ui.geometry.Size(100f, 100f))
+            art.paint(this)
+        }
+    }
+}
