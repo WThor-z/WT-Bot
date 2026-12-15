@@ -17,8 +17,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
-import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
@@ -252,6 +257,8 @@ fun BotApp(model: ChatModel) {
 private fun SlidingChat(state: Workspace, chat: Conversation) {
     val nav = LocalNav.current
     val drawer = nav.drawer
+    val radius = 24.dp
+    val edge = Ink.copy(alpha = if (Paper.luminance() < .5f) .16f else .055f)
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val height = maxHeight
         val width = (maxWidth * .85f).coerceAtMost(366.dp)
@@ -292,20 +299,36 @@ private fun SlidingChat(state: Workspace, chat: Conversation) {
                 }
             }
             Box(Modifier.fillMaxSize().graphicsLayer {
-                val reveal = abs(drawer.fraction)
-                translationX = drawer.fraction * distance
-                shadowElevation = if (reveal > 0f) 18.dp.toPx() else 0f
+                val offset = drawer.fraction
+                val reveal = abs(offset)
+                translationX = offset * distance
+                // Scale from the exposed edge so it stays under the finger on either side.
+                transformOrigin = TransformOrigin(if (offset >= 0f) 0f else 1f, .5f)
+                scaleX = 1f - .03f * reveal
+                scaleY = scaleX
+                // An ambient shadow stays soft at the system bar boundaries.
+                shadowElevation = 8.dp.toPx() * reveal
+                spotShadowColor = Color.Transparent
                 clip = reveal > 0f
-                if (clip) shape = RoundedCornerShape(26.dp * reveal)
+                if (clip) shape = RoundedCornerShape(radius * reveal)
             }.background(Paper), contentAlignment = Alignment.TopCenter) {
                 Box(Modifier.widthIn(max = 760.dp).fillMaxSize().then(if (exposed) Modifier.clearAndSetSemantics {} else Modifier)) {
                     key(chat.contact) { ChatScreen(state, chat) }
                 }
                 if (exposed) {
-                    val label = if (visible == ChatPane.Details) "收起详情" else "收起侧栏"
-                    Box(Modifier.fillMaxSize().background(Ink.copy(alpha = .055f))
-                        .clickable(null, null, onClickLabel = label) { nav.slide(ChatPane.Chat) })
+                    // Only the inner half of the stroke survives the card clip.
+                    Spacer(Modifier.matchParentSize().drawBehind {
+                        val reveal = abs(drawer.fraction)
+                        drawRoundRect(edge, cornerRadius = CornerRadius(radius.toPx() * reveal),
+                            style = Stroke(1.5.dp.toPx()), alpha = reveal)
+                    })
                 }
+            }
+            if (exposed) {
+                // Keep the dismiss target full height, including the gaps above and below the card.
+                val label = if (visible == ChatPane.Details) "收起详情" else "收起侧栏"
+                Box(Modifier.fillMaxSize().graphicsLayer { translationX = drawer.fraction * distance }
+                    .clickable(null, null, onClickLabel = label) { nav.slide(ChatPane.Chat) })
             }
         }
     }

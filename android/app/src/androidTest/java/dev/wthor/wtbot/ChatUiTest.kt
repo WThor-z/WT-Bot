@@ -637,6 +637,25 @@ class ChatUiTest {
         input().assertIsDisplayed()
     }
 
+    @Test fun tappingAboveTheScaledChatDismissesEitherDrawer() {
+        val top = ui.runOnUiThread {
+            val view = ui.activity.window.decorView
+            checkNotNull(ViewCompat.getRootWindowInsets(view))
+                .getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout()).top
+        }
+        // Just inside the safe area, above the card's rounded top edge.
+        fun tapGap(x: Float) = ui.onRoot().performTouchInput { click(Offset(width * x, top + 2f)) }
+
+        icon("打开侧栏").performClick()
+        text("对话").assertIsDisplayed()
+        tapGap(.93f)
+        input().assertIsDisplayed()
+        icon("对话详情").performClick()
+        text("对话详情").assertIsDisplayed()
+        tapGap(.07f)
+        input().assertIsDisplayed()
+    }
+
     @Test fun dragReversalCancellationAndOvershootNeverCrossDrawers() {
         ui.onRoot().performTouchInput {
             val start = Offset(width * .84f, height * .68f)
