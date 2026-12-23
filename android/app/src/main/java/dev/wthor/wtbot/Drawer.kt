@@ -33,16 +33,26 @@ fun DrawerContents(state: Workspace, current: Conversation, height: Dp) {
     val nav = LocalNav.current
     val at = approvalTime(state.approvals)
     val pending = state.approvals.count { it.status(at) == Verdict.Pending }
+    val chats = state.ordered
+    val list = rememberLazyListState()
+    // This list stays composed behind the conversation. When a send moves
+    // the current contact to the top, the old first key can hide the new row.
+    LaunchedEffect(chats.first().contact, current.contact, dense) {
+        if (nav.drawer.target == ChatPane.Chat && current.contact == chats.first().contact &&
+            !list.isScrollInProgress) list.requestScrollToItem(0)
+    }
     Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
         Row(Modifier.fillMaxWidth().heightIn(min = if (dense) 56.dp else 70.dp).padding(start = 12.dp), verticalAlignment = Alignment.CenterVertically) {
             Label("对话", Modifier.weight(1f), Ink, 23, true)
             Action(G.Search, "搜索聊天记录", 22) { nav.go(Page.Directory()) }
         }
-        LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(vertical = if (dense) 3.dp else 6.dp),
+        LazyColumn(Modifier.weight(1f), state = list, contentPadding = PaddingValues(vertical = if (dense) 3.dp else 6.dp),
             verticalArrangement = Arrangement.spacedBy(if (dense) 2.dp else 5.dp)) {
-            items(state.ordered, key = { it.contact }) { chat ->
+            items(chats, key = { it.contact }) { chat ->
                 val status = when {
+                    chat.desktop?.outgoing != null -> "待确认"
                     chat.queue.isNotEmpty() -> "待发送"
+                    chat.desktop?.active != null -> "处理中"
                     !chat.draft.blank || chat.savedDrafts.isNotEmpty() -> "草稿"
                     chat.playing != null -> if (state.offline) "等待连接" else "正在回复"
                     else -> ""
@@ -62,7 +72,7 @@ private fun DrawerFooter(pending: Int, sharing: Boolean) {
     Column(Modifier.fillMaxWidth().padding(bottom = 9.dp)) {
         if (sharing) Option(G.Share, "继续上次的分享", arrow = false) { nav.go(Page.Share) }
         if (pending > 0) Option(G.Shield, "$pending 项待确认", arrow = false) { nav.go(Page.Confirmations()) }
-        Option(G.Tune, "设置", end = "本地演示", arrow = false) { nav.go(Page.Settings) }
+        Option(G.Tune, "设置", end = if (nav.model.desktop.device != null) "已配对" else "连接桌面", arrow = false) { nav.go(Page.Settings) }
     }
 }
 
@@ -74,11 +84,12 @@ private fun ContactRow(chat: Conversation, active: Boolean = false, subtitle: St
         .combinedClickable(onLongClick = manage, onLongClickLabel = if (manage != null) "管理对话" else null, onClick = onClick)
         .heightIn(min = if (dense) 56.dp else 68.dp).padding(horizontal = 13.dp, vertical = if (dense) 8.dp else 10.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(15.dp)) {
-        Avatar(chat.contact, if (dense) 36 else 42)
+        Avatar(chat, if (dense) 36 else 42)
         Column(Modifier.weight(1f)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
                 Label(chat.person.name, Modifier.weight(1f, fill = false), Ink, 17, active, 1)
                 if (chat.person.group) Glyph(G.People, 16, Muted, "群聊")
+                if (chat.desktop != null) Label("桌面", color = Tint, size = 12)
                 if (chat.pinned && manage != null) Glyph(G.Pin, 14, Muted, "已置顶")
             }
             if (subtitle.isNotEmpty()) Label(subtitle, Modifier.padding(top = 3.dp), size = 13, lines = 1)

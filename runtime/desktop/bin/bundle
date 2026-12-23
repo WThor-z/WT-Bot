@@ -1,0 +1,27 @@
+#!/bin/bash
+# Build outside the live worker tree so a running desktop keeps its dependencies.
+set -euo pipefail
+root=$(cd "$(dirname "$0")/../../.." && pwd)
+cd "$root"
+out="$root/dist"
+mkdir -p "$out"
+work=$(mktemp -d "$out/.bundle.XXXXXXXX")
+trap 'rm -r -- "$work"' EXIT
+pkg="$work/WT-Bot-Linux"
+mkdir -p "$pkg/worker" "$work/ts"
+(cd android && ./gradlew --max-workers=3 -PsideBySide assemblePreview)
+cp android/app/build/outputs/apk/preview/app-preview.apk "$pkg/WT-Bot-Android.apk"
+(cd runtime && cargo build --locked --release)
+cp runtime/target/release/wtbot-runtime "$pkg/"
+cp -r runtime/worker/{package.json,package-lock.json,tsconfig.json,src} "$work/ts/"
+npm --prefix "$work/ts" ci --ignore-scripts --no-audit --no-fund
+npm --prefix "$work/ts" run build
+cp -r "$work/ts"/{dist,package.json,package-lock.json} "$pkg/worker/"
+npm --prefix "$pkg/worker" ci --omit=dev --ignore-scripts --no-audit --no-fund
+runtime/desktop/bin/build
+cp runtime/desktop/build/{wtbot-desktop,wtbot-tray} runtime/desktop/packaging/* "$pkg/"
+cp runtime/desktop/{README.md,desktop.png} "$pkg/"
+tar -C "$work" -cf - WT-Bot-Linux | zstd -q -T2 -o "$work/WT-Bot-Linux-x86_64.tar.zst"
+mv "$work/WT-Bot-Linux-x86_64.tar.zst" "$out/"
+mv "$pkg/WT-Bot-Android.apk" "$out/"
+(cd "$out" && sha256sum WT-Bot-Android.apk WT-Bot-Linux-x86_64.tar.zst > SHA256SUMS)

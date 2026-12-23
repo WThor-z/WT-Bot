@@ -1,6 +1,14 @@
-# Local development notes and reference checkouts
-/labs/
-/refs/
+# Desktop Runtime
+/runtime/target/
+/runtime/worker/node_modules/
+/runtime/worker/dist/
+/runtime/worker/coverage/
+/runtime/worker/*.tsbuildinfo
+/runtime/.data/
+/runtime/measurements.jsonl
+/runtime/relay-measurements.jsonl
+*.sqlite
+*.sqlite-*
 
 # Editor and development environment
 /.codex-attachments/
@@ -16,3 +24,19 @@ local.properties
 !.env.example
 *.jks
 *.keystore
+*.key
+*.p12
+*.pfx
+*.pem
+relay.der
+desktop.env
+models.json
+auth.json
+conversations.json
+*.invite
+*.log
+*.apk
+*.aab
+
+# Local Android and Linux release bundle
+/dist/

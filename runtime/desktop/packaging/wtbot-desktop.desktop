@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Name=WT-Bot Runtime
+Name[zh_CN]=WT-Bot Runtime
+Comment=Start the desktop runtime and pair an Android phone
+Comment[zh_CN]=启动桌面服务并配对安卓手机
+Exec=wtbot-desktop
+Icon=wtbot-desktop
+Terminal=false
+Categories=Utility;
+Keywords=WTBot;Android;Chat;Bot;
+Keywords[zh_CN]=WTBot;安卓;配对;助手;聊天;
+StartupWMClass=wtbot-desktop

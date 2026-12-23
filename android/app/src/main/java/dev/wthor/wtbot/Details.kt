@@ -14,6 +14,8 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import kotlinx.coroutines.delay
 
 @Composable
@@ -44,7 +46,15 @@ fun DetailsDrawer(state: Workspace, chat: Conversation, visible: Boolean, height
         Column(Modifier.fillMaxWidth().verticalScroll(scroll).padding(bottom = 18.dp)) {
             Column(Modifier.fillMaxWidth().padding(top = if (dense) 4.dp else 18.dp, bottom = if (dense) 12.dp else 28.dp),
                 horizontalAlignment = Alignment.CenterHorizontally) {
-                Avatar(chat.contact, if (dense) 54 else 76)
+                val sync = nav.model.desktop
+                val device = sync.device
+                val desktop = chat.desktop
+                val size = if (dense) 54 else 76
+                if (device != null && desktop != null && device.pin == desktop.pin && sync.canManage) {
+                    EditablePortrait("更换 Bot 头像", true, {
+                        nav.go(Page.BotEditor(device.pin, device.deviceId, desktop.bot, editAvatar = true))
+                    }) { Avatar(chat, size) }
+                } else Avatar(chat, size)
                 Label(person.name, Modifier.padding(top = 12.dp), Ink, 22, true)
                 Label(person.description, Modifier.padding(top = 4.dp))
             }
@@ -64,8 +74,20 @@ fun DetailsDrawer(state: Workspace, chat: Conversation, visible: Boolean, height
                 }
             }
             Option(G.Search, "查找聊天记录") { nav.go(Page.Directory(contact = chat.contact)) }
-            Option(G.Folder, "文件与版本") { nav.go(Page.Library) }
-            Option(G.Memory, "记忆") { nav.go(Page.Memory) }
+            if (chat.desktop == null) {
+                Option(G.Folder, "文件与版本") { nav.go(Page.Library) }
+                Option(G.Memory, "记忆") { nav.go(Page.Memory) }
+            } else {
+                val sync = nav.model.desktop
+                val device = sync.device
+                if (device != null && device.pin == chat.desktop.pin && sync.canManage) {
+                    Option(G.Tune, "管理 Bot", "头像、名称、模型和提示词") {
+                        nav.go(Page.BotEditor(device.pin, device.deviceId, chat.desktop.bot))
+                    }
+                }
+                Option(G.Clock, "桌面历史记录") { nav.go(Page.Archive(chat.contact)) }
+                Option(G.Desktop, "桌面连接", sync.status(chat.desktop.pin, state.offline, chat.contact).label) { nav.go(Page.Desktop) }
+            }
             if (state.approvals.any { it.contact == chat.contact }) {
                 Option(G.Shield, "授权与记录") { nav.go(Page.Confirmations(chat.contact)) }
             }
@@ -73,7 +95,7 @@ fun DetailsDrawer(state: Workspace, chat: Conversation, visible: Boolean, height
             Option(G.Pin, if (chat.pinned) "取消置顶" else "置顶对话", arrow = false) {
                 nav.model.update(chat.contact) { it.copy(pinned = !it.pinned) }
             }
-            if (chat.lines.isNotEmpty() || chat.queue.isNotEmpty()) {
+            if (chat.desktop == null && (chat.lines.isNotEmpty() || chat.queue.isNotEmpty())) {
                 Option(G.Trash, "清空聊天记录", color = Danger, arrow = false) {
                     nav.sheet = Sheet.Confirm("清空聊天记录？",
                         "将删除「${person.name}」的本机消息、排队内容、附件副本和授权记录。草稿和记忆会保留。此操作无法撤销。", "清空") {
@@ -82,7 +104,7 @@ fun DetailsDrawer(state: Workspace, chat: Conversation, visible: Boolean, height
                     }
                 }
             }
-            Label("消息和附件仅存本机。", Modifier.padding(12.dp), size = 13)
+            Label(if (chat.desktop == null) "消息和附件仅存本机。" else "电脑保存完整对话，手机缓存近期消息。草稿只保存在手机上。", Modifier.padding(12.dp), size = 13)
         }
     }
 }
@@ -93,6 +115,10 @@ fun SettingsPage(state: Workspace) {
     Column(Modifier.fillMaxSize()) {
         TopBar("应用设置")
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 14.dp).padding(bottom = 30.dp)) {
+            val desktop = nav.model.desktop
+            Section("连接")
+            Option(G.Desktop, "桌面 Runtime", desktop.device?.let { desktop.status(it.pin, state.offline).label }
+                ?: "配对电脑，使用桌面 Bot") { nav.go(Page.Desktop) }
             Section("外观")
             FlowRow(Modifier.padding(horizontal = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Appearance.entries.forEach { mode ->
@@ -109,17 +135,26 @@ fun SettingsPage(state: Workspace) {
                 .clip(RoundedCornerShape(16.dp)).background(Wash).padding(16.dp)) {
                 RichText("沿着海岸走，刚好能赶上傍晚的光。")
             }
-            Section("本地演示")
+            Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f).padding(end = 12.dp)) {
+                    Label("显示回复统计", color = Ink, size = 16, strong = true)
+                    Label("显示桌面耗时和 Token 用量。关闭后仍可长按回复查看。", Modifier.padding(top = 5.dp), size = 13)
+                }
+                Switch(checked = state.showReplyStats, onCheckedChange = { value ->
+                    nav.model.change { it.copy(showReplyStats = value) }
+                }, modifier = Modifier.semantics { contentDescription = "显示回复统计" })
+            }
+            Section("离线与授权")
             Row(Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f).padding(end = 12.dp)) {
-                    Label("模拟断线", color = Ink, size = 16, strong = true)
-                    Label("暂停回复和授权，恢复后按顺序发送。", Modifier.padding(top = 5.dp))
+                    Label("离线模式", color = Ink, size = 16, strong = true)
+                    Label("暂停桌面同步和本地回复，恢复后按顺序发送。", Modifier.padding(top = 5.dp))
                 }
                 Switch(checked = state.offline, onCheckedChange = { value -> nav.model.change { it.setOffline(value, now()) } })
             }
             Option(G.Shield, "授权与记录") { nav.go(Page.Confirmations()) }
             Label("WT-Bot  ${BuildConfig.VERSION_NAME}", Modifier.padding(start = 12.dp, top = 28.dp), Ink, 15, true)
-            Label("示例人物、路线与回复均为本地内容。应用不访问网络，也不会执行演示中的操作。可发送「展开讲讲」「表格」或「拍照点」体验不同回复。", Modifier.padding(12.dp))
+            Label("本地示例与群聊保留在手机上。配对后，标有「桌面」的私聊通过电脑调用模型。", Modifier.padding(12.dp))
         }
     }
 }

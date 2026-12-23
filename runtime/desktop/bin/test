@@ -1,0 +1,14 @@
+#!/bin/sh
+set -eu
+root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+mkdir -p "$root/build/test"
+cd "$root/build/test"
+qmake6 "$root/tests/desktop.pro"
+make -j"${JOBS:-4}"
+tmp=$(mktemp -d)
+trap 'rm -r -- "$tmp"' EXIT
+unset HYPRLAND_INSTANCE_SIGNATURE
+export HOME="$tmp" QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software QT_QUICK_CONTROLS_STYLE=Material QT_FORCE_STDERR_LOGGING=1
+mkdir -p "$HOME/.config/omarchy"
+printf 'zh-CN\n' > "$HOME/.config/omarchy/language"
+./desktop-tests

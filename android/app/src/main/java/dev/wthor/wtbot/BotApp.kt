@@ -39,6 +39,15 @@ import kotlinx.coroutines.delay
 
 sealed interface Page {
     data object Settings : Page
+    data object Desktop : Page
+    class BotEditor(val pin: String, val deviceId: String, val bot: String? = null, editAvatar: Boolean = false) : Page {
+        // Keep edits through recreation, without serializing private instructions with chat history.
+        internal var draft by mutableStateOf<BotDraft?>(null)
+        internal var avatarMenu by mutableStateOf(editAvatar)
+        internal var photo by mutableStateOf<AvatarPhoto?>(null)
+        internal var cropSource by mutableStateOf<android.graphics.Bitmap?>(null)
+    }
+    data class Archive(val contact: String) : Page
     data object Memory : Page
     data object Library : Page
     data class Confirmations(val contact: String? = null) : Page
@@ -57,6 +66,7 @@ sealed interface Page {
 sealed interface Sheet {
     data class Add(val onMention: (String) -> Unit) : Sheet
     data object Extras : Sheet
+    data object DesktopTools : Sheet
     data class Mention(val onMention: (String) -> Unit) : Sheet
     data class Manage(val id: String) : Sheet
     data class Actions(val line: Line) : Sheet
@@ -144,6 +154,11 @@ class Nav(val model: ChatModel, val context: Context, val drawer: DrawerMotion, 
     }
 
     fun quote(text: String, source: QuoteSource?) {
+        if (model.workspace.value?.get(model.current)?.desktop != null) {
+            model.notice = "桌面私聊暂不支持引用，请复制所需文字。"
+            sheet = null
+            return
+        }
         model.draft(model.current) { it.copy(quote = text, source = source) }
         closeOverlays()
         focusInput++
@@ -222,6 +237,9 @@ fun BotApp(model: ChatModel) {
                             Box(Modifier.widthIn(max = 760.dp).fillMaxSize()) {
                                 when (top) {
                                     Page.Settings -> SettingsPage(state)
+                                    Page.Desktop -> DesktopPage(state)
+                                    is Page.BotEditor -> BotEditorPage(top)
+                                    is Page.Archive -> ArchivePage(state[top.contact])
                                     Page.Memory -> MemoriesPage(state, chat)
                                     Page.Library -> LibraryPage(chat)
                                     is Page.Confirmations -> ApprovalPage(state, top.contact)

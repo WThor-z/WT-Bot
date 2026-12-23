@@ -16,23 +16,40 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.core.content.IntentCompat
 import androidx.lifecycle.AndroidViewModel
-import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.*
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import java.io.File
 
 class MainActivity : ComponentActivity() {
-    private val model: ChatModel by viewModels()
+    private val owner: ChatOwner by viewModels()
+    internal val model get() = owner.model
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         if (savedInstanceState == null) receive(intent)
         setContent { BotApp(model) }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        model.desktop.foreground(true)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        model.desktop.background.checkNotifications()
+    }
+
+    override fun onStop() {
+        model.desktop.foreground(false)
+        super.onStop()
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -54,14 +71,60 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-class ChatModel(app: Application) : AndroidViewModel(app) {
+// Configuration changes keep this lease. The service has an independent lease,
+// so closing the last Activity cannot cancel a reply or create a second writer.
+internal class ChatOwner(app: Application) : AndroidViewModel(app) {
+    val model = ChatModel.acquire(app)
+    override fun onCleared() = model.release()
+}
+
+class ChatModel private constructor(private val app: Application) {
+    private var owners = 0
+    private var releasing: Job? = null
+    internal val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+
+    companion object {
+        // Activity and Service lifecycle callbacks run on the main thread.
+        private var shared: ChatModel? = null
+
+        internal fun acquire(app: Application): ChatModel {
+            val model = shared ?: ChatModel(app).also { shared = it }
+            model.releasing?.cancel()
+            model.owners++
+            return model
+        }
+    }
+
+    internal fun release() {
+        check(owners > 0)
+        if (--owners != 0) return
+        releasing = scope.launch {
+            // Drain the last conflated save, including a terminal background
+            // receipt. Never retain the workspace indefinitely on a disk error.
+            withTimeoutOrNull(5_000) {
+                // A pending start may still be between startForegroundService and onCreate.
+                snapshotFlow { !desktop.background.requested || desktop.background.running }.first { it }
+                awaitSaved()
+            }
+            if (owners == 0 && shared === this@ChatModel) {
+                shared = null
+                scope.cancel()
+            }
+        }
+    }
+
     private val file = AtomicFile(File(app.filesDir, "conversations.json"))
     private val _workspace = MutableStateFlow<Workspace?>(null)
     val workspace = _workspace.asStateFlow()
-    private val saves = Channel<Workspace>(Channel.CONFLATED)
+    private data class Save(val version: Long, val snapshot: Workspace)
+    private val saves = Channel<Save>(Channel.CONFLATED)
+    private var version = 0L
+    private val saved = MutableStateFlow(0L)
+    internal val desktop = DesktopSync(this, app)
     private val ready = CompletableDeferred<Unit>()
     private var wake: Job? = null
-    private var editing: String? = null
+    internal var editing: String? = null
+        private set
     private val files = LocalFiles(app)
     lateinit var cover: ImageBitmap
         private set
@@ -80,19 +143,22 @@ class ChatModel(app: Application) : AndroidViewModel(app) {
         private set
 
     init {
-        viewModelScope.launch(Dispatchers.IO) {
+        scope.launch(Dispatchers.IO) {
             var committed = files.privateCopies()
-            for (snapshot in saves) {
+            for ((revision, snapshot) in saves) {
                 try {
                     val data = WorkspaceStorage.encode(snapshot).toByteArray()
                     val output = file.startWrite()
                     try {
                         output.write(data)
+                        output.fd.sync()
                         file.finishWrite(output)
+                        check(file.baseFile.length() == data.size.toLong() && !File(file.baseFile.path + ".new").exists())
                     } catch (e: Exception) {
                         file.failWrite(output)
                         throw e
                     }
+                    saved.value = revision
                     val retained = snapshot.attachmentKeys()
                     files.prune(committed - retained)
                     committed = retained
@@ -106,10 +172,10 @@ class ChatModel(app: Application) : AndroidViewModel(app) {
 
     fun load() {
         issue = null
-        viewModelScope.launch {
+        scope.launch {
             val state = try {
                 withContext(Dispatchers.IO) {
-                    cover = getApplication<Application>().resources.openRawResource(R.raw.lighthouse).use {
+                    cover = app.resources.openRawResource(R.raw.lighthouse).use {
                         BitmapFactory.decodeStream(it).asImageBitmap()
                     }
                     if (file.baseFile.exists() || File(file.baseFile.path + ".bak").exists()) WorkspaceStorage.decode(file.readFully().decodeToString())
@@ -123,24 +189,32 @@ class ChatModel(app: Application) : AndroidViewModel(app) {
             shareRequested = state.shared != null
             publish(state.advance(now()))
             ready.complete(Unit)
+            desktop.restore()
         }
     }
 
     fun retrySave() {
         issue = null
-        _workspace.value?.let { saves.trySend(it) }
+        _workspace.value?.let { saves.trySend(Save(version, it)) }
+    }
+
+    // A conflated later snapshot includes the same frozen request until a host receipt arrives.
+    internal suspend fun awaitSaved() {
+        val expected = version
+        saved.first { it >= expected }
     }
 
     private fun publish(state: Workspace) {
         val old = _workspace.value
         _workspace.value = state
-        saves.trySend(state)
+        saves.trySend(Save(++version, state))
+        desktop.reconcile()
         if (old == null || old.offline != state.offline ||
             old.chats.values.map { it.playing } != state.chats.values.map { it.playing }) {
             wake?.cancel()
             if (!state.offline) {
                 val next = state.chats.values.mapNotNull { it.playing }.minOfOrNull { it.started + it.duration }
-                if (next != null) wake = viewModelScope.launch {
+                if (next != null) wake = scope.launch {
                     delay((next - now()).coerceAtLeast(1))
                     wake = null
                     change { it }
@@ -159,24 +233,54 @@ class ChatModel(app: Application) : AndroidViewModel(app) {
     fun draft(id: String, action: (Draft) -> Draft) = update(id) { it.copy(draft = action(it.draft)) }
 
     fun open(contact: String) {
-        require(contact in contacts)
+        require(workspace.value?.chats?.containsKey(contact) == true)
         current = contact
+        desktop.reconcile()
     }
 
     fun hold(id: String?) {
         editing = id
         change { it }
+        desktop.reconcile()
+        if (id == null) desktop.wake(current)
     }
 
     fun send(id: String = current, fromShare: Boolean = false) {
-        change { it.submit(id, now(), fromShare) }
+        val state = workspace.value ?: return
+        val target = state[id]
+        target.desktop?.let {
+            if (desktop.device?.pin != it.pin || desktop.revoked) {
+                notice = "请先在设置中连接对应的桌面"
+                return
+            }
+            val content = if (fromShare) state.shared else target.draft
+            if (content?.desktopReady != true) {
+                notice = "桌面私聊仅支持 256 KiB 以内的纯文本，请移除附件或引用。"
+                return
+            }
+            if (target.queue.size >= DESKTOP_QUEUE_LIMIT) {
+                notice = "待发消息已满，请先处理排队内容。"
+                return
+            }
+        }
+        change { current ->
+            val submitted = current.submit(id, now(), fromShare)
+            val device = desktop.device
+            // The first online message goes straight to the durable outbox.
+            // Publish an editable queue only when a send really has to wait.
+            if (submitted !== current && device != null && desktop.connected && !current.offline &&
+                target.desktop?.initialized == true && target.queue.isEmpty()
+            ) submitted.update(id) { it.freezeDesktop(device.deviceId, editing) }
+            else submitted
+        }
         if (fromShare) shareRequested = false
-        current = id
+        open(id)
+        desktop.wake(id)
         scrollRequest++
     }
 
     fun receive(text: String, uris: List<Uri>) {
-        viewModelScope.launch {
+        scope.launch {
             ready.await()
             if (_workspace.value?.shared != null) {
                 shareRequested = true
@@ -206,7 +310,7 @@ class ChatModel(app: Application) : AndroidViewModel(app) {
             return
         }
         importing = true
-        viewModelScope.launch {
+        scope.launch {
             try {
                 val attached = withContext(Dispatchers.IO) { files.import(uris) }
                 onDone(attached)

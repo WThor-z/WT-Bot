@@ -1,0 +1,36 @@
+#!/bin/bash
+# Install only for the current desktop user, leaving the data directory alone.
+set -euo pipefail
+cd "$(dirname "$0")"
+node=$(command -v node) || { echo "Node.js 26.5+ is required." >&2; exit 1; }
+"$node" -e 'const [major,minor] = process.versions.node.split(".").map(Number); if (major < 26 || (major === 26 && minor < 5)) throw Error("Node.js 26.5+ is required")'
+test -x wtbot-runtime && test -x wtbot-desktop && test -x wtbot-tray && test -f worker/dist/index.js && test -f WT-Bot-Android.apk || exit 1
+base="$HOME/.local/opt/wtbot"
+apps="$HOME/.local/share/applications"
+units="$HOME/.config/systemd/user"
+icons="$HOME/.local/share/icons/hicolor/scalable/apps"
+for file in "$base" "$HOME/.local/bin/wtbot-desktop" "$HOME/.local/bin/wtbot-runtime"; do
+    if [[ -e "$file" && ! -L "$file" ]]; then echo "Already exists: $file" >&2; exit 1; fi
+done
+mkdir -p "$HOME/.local/opt/wtbot-releases" "$HOME/.local/bin" "$apps" "$icons" "$units" "$HOME/.config/wtbot"
+release=$(mktemp -d "$HOME/.local/opt/wtbot-releases/build.XXXXXXXX")
+cp -a wtbot-runtime wtbot-desktop wtbot-tray serve worker README.md desktop.png "$release/"
+install -Dm644 WT-Bot-Android.apk "$release/Android/WT-Bot-Android.apk"
+ln -s "$node" "$release/node"
+ln -s "$release" "$release/link"
+mv -Tf "$release/link" "$base"
+for cmd in wtbot-runtime wtbot-desktop; do ln -sfnT "$base/$cmd" "$HOME/.local/bin/$cmd"; done
+install -m 644 wtbot-runtime.service wtbot-tray.service "$units/"
+install -m 644 wtbot-desktop.svg "$icons/"
+# The GUI launcher need not inherit the interactive shell's PATH.
+while IFS= read -r line; do
+    case "$line" in
+        Exec=*) printf 'Exec="%s/wtbot-desktop"\n' "$base";;
+        Icon=*) printf 'Icon=%s/wtbot-desktop.svg\n' "$icons";;
+        *) printf '%s\n' "$line";;
+    esac
+done < wtbot-desktop.desktop > "$release/wtbot-desktop.desktop"
+install -m 755 "$release/wtbot-desktop.desktop" "$apps/"
+if command -v update-desktop-database >/dev/null; then update-desktop-database "$apps"; fi
+systemctl --user daemon-reload
+printf 'Installed WT-Bot Runtime in %s\n' "$base"

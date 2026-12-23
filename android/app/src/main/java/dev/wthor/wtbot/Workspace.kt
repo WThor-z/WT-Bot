@@ -107,8 +107,9 @@ data class Conversation(
     val anchor: Anchor = Anchor(),
     val pinned: Boolean = false,
     val savedDrafts: List<Draft> = emptyList(),
+    val desktop: DesktopChat? = null,
 ) {
-    val person get() = contacts.getValue(contact)
+    val person get() = desktop?.person ?: contacts.getValue(contact)
     val allFiles get() = lines.flatMap { it.files }.distinctBy { it.key }
     val hasGuide get() = lines.any { it.guide > 0 }
 
@@ -143,6 +144,7 @@ data class Conversation(
     }
 
     fun startNext(at: Long, editing: String?): Conversation {
+        if (desktop != null) return this
         val item = queue.firstOrNull() ?: return this
         if (playing != null || item.id == editing) return this
         val message = Line(
@@ -193,9 +195,16 @@ data class Workspace(
     val font: Int = 17,
     val shared: Draft? = null,
     val shareTarget: String? = null,
+    val showReplyStats: Boolean = false,
 ) {
     init {
-        require(chats.keys == contacts.keys && chats.all { (key, chat) -> key == chat.contact })
+        require(chats.keys.containsAll(contacts.keys))
+        require(chats.all { (key, chat) ->
+            key == chat.contact && when (val remote = chat.desktop) {
+                null -> key in contacts
+                else -> key == remote.contact && chat.playing == null
+            }
+        })
         require(active in chats && (shareTarget == null || shareTarget in chats))
         require(approvals.all { it.contact in chats })
     }
@@ -226,15 +235,20 @@ data class Workspace(
         return if (before == after) this else copy(chats = chats + (contact to after))
     }
 
-    fun clearHistory(contact: String): Workspace = update(contact) {
-        it.copy(lines = emptyList(), queue = emptyList(), playing = null, anchor = Anchor(), changed = 0)
-    }.copy(approvals = approvals.filterNot { it.contact == contact })
+    fun clearHistory(contact: String): Workspace {
+        // A desktop chat belongs to the host. Never discard a frozen request or the queue here.
+        if (get(contact).desktop != null) return this
+        return update(contact) {
+            it.copy(lines = emptyList(), queue = emptyList(), playing = null, anchor = Anchor(), changed = 0)
+        }.copy(approvals = approvals.filterNot { it.contact == contact })
+    }
 
     fun submit(id: String, at: Long, fromShare: Boolean = false): Workspace {
         val chat = get(id)
         if (fromShare && shareTarget != id) return this
         val content = if (fromShare) shared ?: return this else chat.draft
         if (!content.ready) return this
+        if (chat.desktop != null && (chat.queue.size >= DESKTOP_QUEUE_LIMIT || !content.desktopReady)) return this
         return update(id) {
             it.copy(
                 changed = at, draft = if (fromShare) it.draft else Draft(), anchor = Anchor(),
@@ -256,7 +270,7 @@ data class Workspace(
     )
 
     fun advance(at: Long, editing: String? = null): Workspace {
-        if (offline || chats.values.none { it.playing != null || it.queue.isNotEmpty() }) return this
+        if (offline || chats.values.none { it.desktop == null && (it.playing != null || it.queue.isNotEmpty()) }) return this
         return copy(chats = chats.mapValues { (_, chat) ->
             val p = chat.playing
             val current = if (p != null && p.elapsed(at) >= p.duration) chat.finish(at) else chat

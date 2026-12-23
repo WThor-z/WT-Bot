@@ -1,6 +1,6 @@
 # WT-Bot Android 开发指南
 
-[项目首页](../README.md) · [代码与贡献指南](../AGENTS.md) · [应用构建配置](app/build.gradle.kts)
+[项目首页](../README.md) · [交互与会话状态](../docs/android.md) · [代码与贡献指南](../AGENTS.md) · [应用构建配置](app/build.gradle.kts)
 
 ## 配置开发环境
 
@@ -9,7 +9,7 @@
 - 编译与目标 SDK 为 36，最低运行版本为 Android 9（API 28）。
 - 已验证的命令行环境为 JDK 25、Android SDK Platform 36 和 Build Tools 36.0.0。Gradle 版本由 [Wrapper](gradle/wrapper/gradle-wrapper.properties) 固定。
 - 设置 `ANDROID_HOME` 指向 Android SDK，或在本目录的 `local.properties` 中设置 `sdk.dir`。使用 `adb` 时，将 SDK 的 `platform-tools` 加入 `PATH`。
-- 首次构建需要下载 Gradle 和依赖。应用运行时使用本地数据，无需配置服务端。
+- 首次构建需要下载 Gradle 和依赖。本地会话无需服务端。使用桌面 Bot 时，按[配对指南](../docs/runtime/mobile.md)配置 Linux 服务。需要跨网时可用[自托管中继或双路配对](../docs/runtime/relay.md)。
 
 ## 构建与安装
 
@@ -52,8 +52,14 @@ adb install -r app/build/outputs/apk/preview/app-preview.apk
 ./gradlew connectedDebugAndroidTest
 ```
 
+默认设备测试会跳过四条需要配对的联调用例。熄屏用例会在专用模拟器更改调试包通知权限、关闭并唤醒屏幕。配套脚本会创建隔离服务并传入一次性配对码，见[专用模拟器联调](../docs/runtime/mobile.md#专用模拟器联调)。[Bot 管理](../docs/runtime/bots.md)用例还需要单独的管理授权。扫码配对和拍照在用户点击后申请相机权限，拒绝后可粘贴配对码或从相册选图。
+
 ## 本地数据
 
 应用在私有目录中用 `conversations.json` 保存会话，将导入的文件复制到 `attachments/`。单次最多导入 9 个文件，每个文件不超过 100 MiB。纯文本预览上限为 1 MiB。通过系统分享接收的内容单独暂存，选择接收方并确认后才会发送。
+
+桌面私聊的近期历史、草稿和待确认请求随会话保存。配对凭据由 Android Keystore 加密，单独存入应用的 `noBackupFilesDir`。解除配对保留聊天缓存。
+
+[Bot 图片头像](../docs/runtime/bots.md#图片头像)使用系统选图器或相机获取来源。编辑器只在内存保留缩放预览，裁剪完成后仅发送 256 × 256 JPEG。手机在私有缓存目录 `bot-avatars/` 按摘要缓存缩略图，系统可回收，聊天记录仅保存图片标识。
 
 [存储层](app/src/main/java/dev/wthor/wtbot/WorkspaceStorage.kt)会按联系人合并旧会话，保留多份旧草稿及其附件和引用。[附件管理](app/src/main/java/dev/wthor/wtbot/LocalFiles.kt)只清理应用内的副本。修改序列化或文件清理逻辑时，建议先运行[迁移测试](app/src/test/java/dev/wthor/wtbot/UpgradeTest.kt)。

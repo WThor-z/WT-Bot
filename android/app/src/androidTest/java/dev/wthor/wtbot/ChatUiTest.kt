@@ -12,7 +12,6 @@ import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
-import androidx.lifecycle.ViewModelProvider
 import org.junit.Assert.*
 import org.junit.Before
 import org.junit.Rule
@@ -28,7 +27,7 @@ class ChatUiTest {
 
     @Before
     fun prepare() {
-        ui.runOnUiThread { model = ViewModelProvider(ui.activity)[ChatModel::class.java] }
+        ui.runOnUiThread { model = ui.activity.model }
         ui.waitUntil(10_000) { model.workspace.value != null }
         ui.runOnIdle {
             check(ui.activity.packageName.endsWith(".debug"))
@@ -90,7 +89,11 @@ class ChatUiTest {
         text("待发送 · 保留这一句").assertIsDisplayed()
         input().performTextInput("多余的一句")
         icon("发送").performClick()
-        ui.onAllNodesWithContentDescription("撤回排队消息")[1].performClick()
+        text("2 条").performClick()
+        text("草稿和排队消息").assertIsDisplayed()
+        ui.onNode(hasContentDescription("撤回排队消息") and
+            hasAnySibling(hasText("待发送 · 多余的一句"))).performClick()
+        icon("收起排队消息").performClick()
         text("恢复连接").performClick()
         ui.runOnIdle {
             val chat = state().get("isle")
@@ -256,9 +259,15 @@ class ChatUiTest {
             assertTrue(draft.quote.contains("第 2 页"))
             assertEquals(QuoteSource.File(copy.key, 1), draft.source)
         }
-        val ref = icon("查看原文").getUnclippedBoundsInRoot()
-        val file = text(copy.name).getUnclippedBoundsInRoot()
-        assertTrue("The PDF attachment must not cover its page citation", ref.bottom <= file.top)
+        // The IME moves the entire composer. Compare both unclipped positions on the same frame.
+        val ref = icon("查看原文").fetchSemanticsNode()
+        val file = text(copy.name).fetchSemanticsNode()
+        ui.runOnUiThread {
+            assertTrue(ref.layoutInfo.isPlaced && file.layoutInfo.isPlaced)
+            val bottom = ref.positionInRoot.y + ref.size.height
+            val top = file.positionInRoot.y
+            assertTrue("The PDF attachment ($top) must not cover its page citation ($bottom)", bottom <= top)
+        }
         icon("查看原文").performClick()
         ui.runOnIdle { assertEquals(Page.Preview(copy, 1), model.pages.lastOrNull()) }
         ui.waitUntil(5000) { text("2 / 3").isDisplayed() }
@@ -593,6 +602,65 @@ class ChatUiTest {
     private fun back() {
         ui.runOnUiThread { ui.activity.onBackPressedDispatcher.onBackPressed() }
         ui.waitForIdle()
+    }
+
+    @Test fun activeBotMovingToTheTopIsFullyVisibleWhenOpeningTheDrawer() {
+        val pin = "e".repeat(64)
+        val bots = List(20) { "bot-$it" }
+        val id = desktopContact(pin, bots.last())
+        ui.runOnIdle { model.change { it.withDesktopBots(pin, bots) } }
+        icon("打开侧栏").performClick()
+        ui.onNode(hasScrollToIndexAction()).performScrollToIndex(state().ordered.lastIndex)
+        text(bots.last()).performClick()
+        ui.runOnIdle {
+            assertEquals(id, model.current)
+            model.update(id) { it.copy(changed = now() + 1_000) }
+            assertEquals(id, state().ordered.first().contact)
+        }
+        icon("打开侧栏").performClick()
+        val active = ui.onNode(isSelected() and hasText(bots.last())).assertIsDisplayed()
+        val bounds = active.fetchSemanticsNode().boundsInRoot
+        assertTrue(bounds.top >= text("对话").fetchSemanticsNode().boundsInRoot.bottom)
+        assertEquals(active.fetchSemanticsNode().size.height.toFloat(), bounds.height, 1f)
+    }
+
+    @Test fun desktopActionsAndReplyStatisticsStayOutOfTheConversationByDefault() {
+        val pin = "b".repeat(64)
+        val id = desktopContact(pin, "reader")
+        val work = DesktopWork(
+            "answer", 1, 1, "done", "test", "test-phone", 1000, DesktopBody("问题"),
+            finishedAtMs = 1800, reply = DesktopBody("完整回复", DesktopUsage(12, 15, 5, 0, 32)),
+        )
+        val stats = checkNotNull(work.statistics())
+        ui.runOnIdle {
+            model.change { state ->
+                state.withDesktopBots(pin, listOf("reader")).update(id) { it.mergeDesktop(work) }
+            }
+            model.open(id)
+        }
+        icon("桌面工具").performClick()
+        text("桌面历史记录").assertIsDisplayed()
+        text("照片").assertDoesNotExist()
+        text("桌面连接").performClick()
+        text("命令行配对说明").performScrollTo().performClick()
+        ui.onNodeWithText("wtbot-runtime pair", substring = true).assertExists()
+        back()
+        text(stats).assertDoesNotExist()
+        text("完整回复").performTouchInput { longClick() }
+        text("回复统计").performScrollTo().assertIsDisplayed()
+        text(stats).assertExists()
+        ui.onNodeWithText("输入 12 · 输出 15", substring = true).assertExists()
+        androidx.test.platform.app.InstrumentationRegistry.getInstrumentation()
+            .sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
+        ui.waitUntil(5_000) { ui.onAllNodesWithText("回复统计").fetchSemanticsNodes().isEmpty() }
+        icon("打开侧栏").performClick()
+        text("设置").performClick()
+        icon("显示回复统计").performScrollTo().assertIsOff().performClick()
+        icon("显示回复统计").assertIsOn()
+        back()
+        back()
+        text(stats).assertIsDisplayed()
+        ui.runOnIdle { assertTrue(state().showReplyStats) }
     }
 
     @Test fun swipeForDetailsAndBackPreservesReadingPositionAndDraft() {

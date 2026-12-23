@@ -1,0 +1,13 @@
+[Unit]
+Description=WT-Bot Runtime tray icon
+PartOf=wtbot-runtime.service
+After=wtbot-runtime.service
+Requisite=wtbot-runtime.service
+ConditionEnvironment=|WAYLAND_DISPLAY
+ConditionEnvironment=|DISPLAY
+
+[Service]
+Type=exec
+ExecStart=%h/.local/opt/wtbot/wtbot-tray
+Restart=on-failure
+RestartSec=5

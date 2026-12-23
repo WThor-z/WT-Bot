@@ -1,0 +1,14 @@
+[Unit]
+Description=WT-Bot Runtime
+Wants=wtbot-tray.service
+
+[Service]
+Type=exec
+UMask=0077
+WorkingDirectory=%h/.local/opt/wtbot
+EnvironmentFile=-%h/.config/wtbot/desktop.env
+ExecStart=%h/.local/opt/wtbot/serve
+KillMode=mixed
+TimeoutStopSec=35
+Restart=on-failure
+RestartSec=5

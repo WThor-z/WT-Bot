@@ -1,0 +1,5 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": { "rootDir": "test", "noEmit": true, "allowImportingTsExtensions": true },
+  "include": ["test/**/*.ts"]
+}

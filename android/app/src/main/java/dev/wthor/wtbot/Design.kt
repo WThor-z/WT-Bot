@@ -47,12 +47,14 @@ fun BotTheme(appearance: Appearance, font: Int, content: @Composable () -> Unit)
         primaryContainer = Color(0xFF263C37), onPrimaryContainer = Color(0xFFC5EBDC),
         surface = Color(0xFF161A1A), onSurface = Color(0xFFEDEFEA),
         surfaceContainer = Color(0xFF222727), onSurfaceVariant = Color(0xFFABB4B1),
+        surfaceContainerHighest = Color(0xFF36423F), outline = Color(0xFF8D9D96),
         outlineVariant = Color(0xFF343A38), surfaceContainerHigh = Color(0xFF292F2D),
     ) else lightColorScheme(
         primary = Color(0xFF216D60), onPrimary = Color.White,
         primaryContainer = Color(0xFFEBF2EE), onPrimaryContainer = Color(0xFF183D35),
         surface = Color(0xFFFEFDFB), onSurface = Color(0xFF222825),
         surfaceContainer = Color(0xFFF3F3EF), onSurfaceVariant = Color(0xFF707773),
+        surfaceContainerHighest = Color(0xFFE6ECE9), outline = Color(0xFF74817B),
         outlineVariant = Color(0xFFE6E7E2), surfaceContainerHigh = Color(0xFFF2F2EE),
         error = Color(0xFFB94138),
     )
@@ -97,6 +99,11 @@ enum class G(val d: String) {
     Trash("M3 6h18M9 6V3h6v3m-10 0 1.5 15h11L19 6M10 10v7m4 0v-7"),
     Pin("M8 3h8M9 3v6l-4 5v1h14v-1l-4 -5V3M12 15v6"),
     Network("M3 3l18 18M3 9l2 -1m4 -2q7 -1 12 3m-15 4 3 -2m5 0 4 2M9 17q3 -3 6 0M12 20h.1"),
+    Desktop("M5 4h14q2 0 2 2v9q0 2 -2 2H5q-2 0 -2 -2V6q0 -2 2 -2ZM12 17v4M8 21h8"),
+    Smile("M21 12a9 9 0 1 1 -18 0 9 9 0 1 1 18 0M9 10h.2M15 10h.2M8.5 14q3.5 5 7 0"),
+    Reset("M3 5v6h6M3.5 11a8.5 8.5 0 1 1 2.2 7"),
+    Alert("M21 12a9 9 0 1 1 -18 0 9 9 0 1 1 18 0M12 7v6M12 17h.1"),
+    Chart("M4 20h16M6 16v-4M12 16V5M18 16V9"),
     At("M16 12a4 4 0 1 1 -8 0 4 4 0 1 1 8 0M16 8v5q0 5 4 2c3 -3 0 -12 -8 -12a9 9 0 1 0 3 17.5"),
     Bulb("M9 17q0 -2 -2 -4a7 7 0 1 1 10 0q-2 2 -2 4zM10 21h4");
 

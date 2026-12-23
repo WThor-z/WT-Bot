@@ -2,6 +2,7 @@ package dev.wthor.wtbot
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.core.animateFloatAsState
@@ -157,13 +158,15 @@ internal fun Composer(chat: Conversation, offline: Boolean, compact: Boolean, sh
         offline -> G.Network
         else -> null
     }
-    val controls = 1 + (if (chat.playing != null) 1 else 0) + (if (extra != null) 1 else 0)
+    val controls = 1 + (if (chat.playing != null || chat.desktop?.active != null || chat.desktop?.outgoing != null) 1 else 0) + (if (extra != null) 1 else 0)
     val barHeight = if (short) 48.dp else 54.dp
     val gap = if (short) 0.dp else 3.dp
 
     Column(Modifier.fillMaxWidth().editorInsets(progress, inset, inset, 14.dp)
         .padding(top = if (short) 0.dp else 9.dp, bottom = if (short) 2.dp else 14.dp)) {
-        if (!compact) WaitingRows(chat, offline)
+        if (!compact) Column(Modifier.fillMaxWidth().animateContentSize(tween(160))) {
+            WaitingRows(chat, offline, compact = true)
+        }
         Column(Modifier.fillMaxWidth().dropShadow(shape, shadow).clip(shape).background(surface)
             .border(.6.dp, Ink.copy(alpha = if (dark) .09f else .045f), shape)) {
             if (!compact && (context || chat.savedDrafts.isNotEmpty())) {
@@ -208,7 +211,11 @@ internal fun Composer(chat: Conversation, offline: Boolean, compact: Boolean, sh
                 )
                 Row(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(barHeight).padding(horizontal = gap),
                     verticalAlignment = Alignment.CenterVertically) {
-                    Action(G.Plus, "添加附件", size = 28) { nav.unfocus(); nav.sheet = Sheet.Add(::insertMember) }
+                    if (chat.desktop != null) {
+                        Action(G.Plus, "桌面工具", size = 28) { nav.unfocus(); nav.sheet = Sheet.DesktopTools }
+                    } else {
+                        Action(G.Plus, "添加附件", size = 28) { nav.unfocus(); nav.sheet = Sheet.Add(::insertMember) }
+                    }
                     AnimatedVisibility(chat.person.group && expanded,
                         enter = fadeIn(tween(100, delayMillis = 100)), exit = fadeOut(tween(70))) {
                         Action(G.At, "提及成员", size = 23) { nav.unfocus(); nav.sheet = Sheet.Mention(::insertMember) }
@@ -228,6 +235,9 @@ internal fun Composer(chat: Conversation, offline: Boolean, compact: Boolean, sh
 @Composable
 private fun ReplyActions(chat: Conversation, offline: Boolean) {
     val model = LocalNav.current.model
+    val remote = chat.desktop
+    val waiting = remote?.active != null || remote?.outgoing != null
+    if (waiting) Action(G.Stop, "停止生成", 22, Ink) { model.desktop.stop(chat) }
     chat.playing?.let { playback ->
         Box(Modifier.size(48.dp).clip(CircleShape).clickable(role = Role.Button, onClickLabel = "停止生成") {
             model.update(chat.contact) {
@@ -242,7 +252,7 @@ private fun ReplyActions(chat: Conversation, offline: Boolean) {
     val enabled = chat.draft.ready && !model.importing
     val action = when {
         offline -> "加入待发送"
-        chat.playing != null -> "加入队列，当前回复结束后发送"
+        chat.playing != null || waiting -> "加入队列，当前回复结束后发送"
         else -> "发送"
     }
     val background by animateColorAsState(if (enabled) Tint else Wash, tween(140), label = "发送键背景")

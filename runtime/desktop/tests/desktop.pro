@@ -1,0 +1,9 @@
+QT += core gui concurrent network qml quick quickcontrols2 testlib
+CONFIG += c++17 release testcase
+TARGET = desktop-tests
+TEMPLATE = app
+INCLUDEPATH += ../src
+LIBS += -lqrencode
+SOURCES += desktop.cpp ../src/backend.cpp ../src/theme.cpp
+HEADERS += ../src/backend.h ../src/theme.h
+RESOURCES += ../src/resources.qrc

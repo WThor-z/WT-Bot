@@ -1,0 +1,7 @@
+<RCC>
+  <qresource prefix="/">
+    <file>Main.qml</file>
+    <file>i18n/zh-CN.json</file>
+    <file alias="logo.svg">../packaging/wtbot-desktop.svg</file>
+  </qresource>
+</RCC>

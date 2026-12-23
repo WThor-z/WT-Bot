@@ -7,11 +7,21 @@ import kotlinx.serialization.json.*
 internal object WorkspaceStorage {
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
 
-    fun encode(state: Workspace): String = json.encodeToString(state)
+    // For desktop conversations the host snapshots own all message text. The Line list is
+    // only a presentation of those snapshots, never a second copy on disk or live progress.
+    fun encode(state: Workspace): String = json.encodeToString(state.desktopLines(restore = false))
+
+    private fun Workspace.desktopLines(restore: Boolean): Workspace {
+        if (chats.values.none { it.desktop != null }) return this
+        return copy(chats = chats.mapValues { (_, chat) ->
+            val desktop = chat.desktop ?: return@mapValues chat
+            chat.copy(lines = if (restore) desktop.lines() else emptyList())
+        })
+    }
 
     fun decode(data: String): Workspace {
         try {
-            return json.decodeFromString<Workspace>(data)
+            return json.decodeFromString<Workspace>(data).desktopLines(restore = true)
         } catch (failure: SerializationException) {
             val legacy = json.parseToJsonElement(data).jsonObject
             if ("chats" in legacy || "discussions" !in legacy) throw failure

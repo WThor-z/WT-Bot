@@ -1,0 +1,11 @@
+#!/bin/sh
+set -eu
+umask 077
+cd "$HOME/.local/opt/wtbot"
+set -- --worker "$PWD/worker/dist/index.js" --node "$PWD/node"
+if [ -n "${WTBOT_RELAY_URL:-}" ]; then
+    set -- "$@" --relay "$WTBOT_RELAY_URL" --relay-key-file "${WTBOT_RELAY_KEY_FILE:-$HOME/.config/wtbot/relay/desktop.key}"
+    if [ -n "${WTBOT_RELAY_CERT:-}" ]; then set -- "$@" --relay-cert "$WTBOT_RELAY_CERT"; fi
+fi
+if [ -n "${WTBOT_LISTEN:-}" ]; then set -- "$@" --listen "$WTBOT_LISTEN"; fi
+exec ./wtbot-runtime --data-dir "$HOME/.local/share/wtbot" serve "$@"

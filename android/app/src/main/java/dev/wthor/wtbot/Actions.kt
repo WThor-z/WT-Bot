@@ -47,13 +47,16 @@ fun SharePage(state: Workspace) {
                     Glyph(G.People, 24)
                     Label("选择私聊或群聊", Modifier.weight(1f), Ink, 16)
                 } else {
-                    Avatar(target.contact)
+                    Avatar(target)
                     Label(target.person.name + if (target.person.group) " · 群聊" else "", Modifier.weight(1f), Ink, 16, true)
                 }
                 Glyph(G.Next, 16, Muted)
             }
             if (target?.person?.group == true) {
                 Label("群成员包括" + target.person.members.joinToString("、") { contacts.getValue(it).name } + "。", color = Danger)
+            }
+            if (target?.desktop != null) {
+                Label("仅发送纯文本。内容会交给桌面及其配置的模型服务。", color = Tint)
             }
             Label("分享内容", Modifier.padding(top = 20.dp, bottom = 12.dp), strong = true)
             draft.files.forEach { item ->
@@ -69,7 +72,7 @@ fun SharePage(state: Workspace) {
             Pill(if (state.offline) "加入待发送" else "发送", G.Up, main = true, enabled = draft.ready && target != null) {
                 if (target != null) {
                     nav.model.send(target.contact, fromShare = true)
-                    nav.show(target.contact)
+                    if (nav.model.workspace.value?.shared == null) nav.show(target.contact)
                 }
             }
         }
@@ -117,6 +120,12 @@ fun Sheets(state: Workspace, chat: Conversation) {
     val camera = rememberLauncherForActivityResult(TakePicture()) { ok ->
         if (ok) model.attach(pickerTarget, listOf(nav.localFiles.camera()))
     }
+    val cameraAccess = rememberLauncherForActivityResult(RequestPermission()) { allowed ->
+        if (!allowed) model.notice = "没有相机权限，可以从相册选择照片。"
+        else try { camera.launch(nav.localFiles.camera()) }
+        catch (_: ActivityNotFoundException) { model.notice = "没有可用的相机应用，请从相册选择照片。" }
+        catch (_: SecurityException) { model.notice = "相机不可用，请从相册选择照片。" }
+    }
     fun launch(action: () -> Unit) {
         pickerTarget = chat.contact
         nav.sheet = null
@@ -140,8 +149,27 @@ fun Sheets(state: Workspace, chat: Conversation) {
         key(sheet) {
             Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp).padding(bottom = 25.dp)) {
                 when (sheet) {
+                    Sheet.DesktopTools -> {
+                        val sync = model.desktop
+                        val remote = chat.desktop ?: return@Column
+                        Label(chat.person.name, Modifier.padding(start = 12.dp, bottom = 8.dp), Ink, 18, true)
+                        if (chat.queue.isNotEmpty() || chat.savedDrafts.isNotEmpty()) {
+                            Option(G.Clock, "草稿和排队消息") { nav.sheet = Sheet.Extras }
+                        }
+                        Option(G.Search, "查找聊天记录") { nav.go(Page.Directory(contact = chat.contact)) }
+                        Option(G.Clock, "桌面历史记录") { nav.go(Page.Archive(chat.contact)) }
+                        sync.device?.takeIf { it.pin == remote.pin && sync.canManage }?.let { device ->
+                            Option(G.Tune, "管理 Bot") { nav.go(Page.BotEditor(device.pin, device.deviceId, remote.bot)) }
+                        }
+                        Option(G.Desktop, "桌面连接", end = sync.status(remote.pin, state.offline, chat.contact).label) {
+                            nav.go(Page.Desktop)
+                        }
+                    }
                     Sheet.Extras -> {
-                        Label("草稿和排队消息", Modifier.padding(bottom = 14.dp), Ink, 18, true)
+                        Row(Modifier.fillMaxWidth().padding(bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Label("草稿和排队消息", Modifier.weight(1f), Ink, 18, true)
+                            Action(G.Close, "收起排队消息", 20) { nav.sheet = null }
+                        }
                         if (state.offline) {
                             Option(G.Network, "恢复连接") {
                                 model.change { it.setOffline(false, now()) }
@@ -156,7 +184,7 @@ fun Sheets(state: Workspace, chat: Conversation) {
                     }
                     is Sheet.Add -> {
                         Option(G.Image, "照片", arrow = false) { launch { photos.launch(PickVisualMediaRequest(PickVisualMedia.ImageOnly)) } }
-                        Option(G.Camera, "拍照", arrow = false) { launch { camera.launch(nav.localFiles.camera()) } }
+                        Option(G.Camera, "拍照", arrow = false) { launch { cameraAccess.launch(android.Manifest.permission.CAMERA) } }
                         Option(G.File, "文件", arrow = false) { launch { files.launch(arrayOf("*/*")) } }
                         if (chat.person.group) Option(G.At, "提及成员", arrow = false) { nav.sheet = Sheet.Mention(sheet.onMention) }
                     }
@@ -216,7 +244,7 @@ fun Sheets(state: Workspace, chat: Conversation) {
                                 nav.sheet = null
                             }
                             // Keep the selection count below the text, clear of the floating selection menu.
-                            Option(
+                            if (chat.desktop == null) Option(
                                 G.Quote, if (partial) "引用选中内容" else "引用",
                                 end = if (partial) "已选 ${snippet.codePointCount(0, snippet.length)} 字" else "",
                                 arrow = false,
@@ -244,12 +272,28 @@ fun Sheets(state: Workspace, chat: Conversation) {
                             nav.sheet = null
                             nav.focusInput++
                         }
+                        chat.desktop?.works?.find { line.id == "${it.workId}/reply" }?.let { work ->
+                            work.statistics()?.let { stats ->
+                                Column(Modifier.fillMaxWidth().padding(vertical = 6.dp)
+                                    .background(Wash, RoundedCornerShape(16.dp)).padding(14.dp),
+                                    verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                                    Label("回复统计", color = Ink, size = 15, strong = true)
+                                    Label(stats, color = Ink)
+                                    work.reply?.usage?.let {
+                                        Label("输入 ${it.input} · 输出 ${it.output} · 缓存读取 ${it.cacheRead} · 缓存写入 ${it.cacheWrite}", size = 13)
+                                    }
+                                }
+                            }
+                        }
                     }
                     is Sheet.EditQueued -> {
                         val pending = sheet.pending
                         DisposableEffect(pending.id) { onDispose { model.hold(null) } }
                         Editor("编辑待发送消息", pending.draft.text, "待发送内容", allowBlank = pending.draft.files.isNotEmpty()) { text ->
-                            model.update(chat.contact) { it.editQueued(pending.copy(draft = pending.draft.copy(text = text))) }
+                            val updated = pending.draft.copy(text = text)
+                            if (chat.desktop == null || updated.desktopReady) {
+                                model.update(chat.contact) { it.editQueued(pending.copy(draft = updated)) }
+                            } else model.notice = "消息过长，原待发内容已保留。"
                         }
                     }
                     is Sheet.ChangeRequest -> {

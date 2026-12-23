@@ -1,6 +1,11 @@
 package dev.wthor.wtbot
 
 import androidx.compose.animation.*
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
@@ -12,11 +17,15 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.dp
@@ -43,7 +52,7 @@ internal fun stamp(millis: Long): String {
 @Composable
 fun ChatScreen(state: Workspace, chat: Conversation) {
     BoxWithConstraints(Modifier.fillMaxSize()) {
-        val extras = minOf(chat.queue.size * 52, 118) +
+        val extras = (if (chat.queue.isNotEmpty()) 52 else 0) +
             (if (chat.draft.files.isEmpty()) 0 else 84) +
             (if (chat.draft.quote.isBlank()) 0 else 80) +
             (if (chat.savedDrafts.isNotEmpty()) 48 else 0) +
@@ -64,9 +73,23 @@ private fun ChatLayout(state: Workspace, chat: Conversation, compact: Boolean, s
             Row(Modifier.align(Alignment.Center).padding(horizontal = 55.dp).heightIn(min = 48.dp)
                 .clip(CircleShape).clickable(onClickLabel = "查看对话详情") { nav.slide(ChatPane.Details) }.padding(horizontal = 10.dp),
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(9.dp)) {
-                Avatar(chat.contact, 29)
+                Avatar(chat, 29)
                 Label(chat.person.name, Modifier.weight(1f, fill = false), Ink, 18, true, 1)
                 if (chat.person.group) Glyph(G.People, 16, Muted, "群聊")
+                if (chat.desktop != null) {
+                    val status = nav.model.desktop.status(chat.desktop.pin, state.offline, chat.contact)
+                    val color = when (status) {
+                        DesktopStatus.Connected -> Tint
+                        DesktopStatus.Connecting, DesktopStatus.Offline -> Muted
+                        else -> Danger
+                    }
+                    Row(Modifier.clip(CircleShape).clickable { nav.go(Page.Desktop) }
+                        .semantics { contentDescription = "桌面连接，${status.label}" }.padding(vertical = 9.dp),
+                        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Box(Modifier.size(6.dp).background(color, CircleShape))
+                        Label(if (status == DesktopStatus.Connected) "桌面" else status.label, color = color, size = 12, lines = 1)
+                    }
+                }
             }
             Box(Modifier.align(Alignment.CenterEnd)) {
                 Action(G.More, "对话详情", 22) { nav.slide(ChatPane.Details) }
@@ -77,14 +100,16 @@ private fun ChatLayout(state: Workspace, chat: Conversation, compact: Boolean, s
                 .padding(horizontal = 18.dp, vertical = 11.dp), verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Glyph(G.Network, 17, Muted)
-                Label("已模拟断线，消息会保留在本机", Modifier.weight(1f), size = 13)
+                Label("已离线，待发消息保留在本机", Modifier.weight(1f), size = 13)
                 Label("恢复连接", color = Tint, size = 13, strong = true)
             }
         }
+        if (chat.desktop != null && !state.offline && !short) DesktopNotice(chat)
         BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
             // A landscape keyboard can leave only a few pixels between the header and composer.
             if (maxHeight >= 56.dp) {
-                if (chat.lines.isEmpty()) EmptyChat(chat) else Messages(state, chat, maxHeight < 220.dp)
+                val shown = nav.model.desktop.present(chat)
+                if (shown.lines.isEmpty()) EmptyChat(shown) else Messages(state, shown, maxHeight < 220.dp)
             }
         }
         Composer(chat, state.offline, compact, short)
@@ -96,7 +121,7 @@ private fun EmptyChat(chat: Conversation) {
     val nav = LocalNav.current
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp, vertical = 20.dp),
         verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
-        Avatar(chat.contact, 78)
+        Avatar(chat, 78)
         Spacer(Modifier.height(15.dp))
         Label(chat.person.name, color = Ink, size = 24, strong = true)
         Label(chat.person.description, Modifier.padding(top = 6.dp))
@@ -127,6 +152,7 @@ private fun Messages(data: Workspace, chat: Conversation, tight: Boolean) {
     var follow by remember { mutableStateOf(start < 0) }
     val latestEnd by rememberUpdatedState(end)
     val latestChat by rememberUpdatedState(chat)
+    val keys = remember(chat.desktop?.works, chat.desktop?.outgoing) { chat.desktop?.messageKeys().orEmpty() }
     var lastRequest by remember { mutableIntStateOf(model.scrollRequest) }
     fun saveAnchor() {
         val item = latestChat.lines.getOrNull(list.firstVisibleItemIndex)
@@ -151,15 +177,17 @@ private fun Messages(data: Workspace, chat: Conversation, tight: Boolean) {
     DisposableEffect(list) { onDispose { saveAnchor() } }
     LaunchedEffect(list) {
         // Keep the bottom visible as text grows or the keyboard moves, until the reader scrolls.
+        // The list can publish canScrollForward during measurement. Request the next layout
+        // instead of forcing a second measure from inside that notification.
         snapshotFlow {
-            follow && !list.isScrollInProgress && list.canScrollForward &&
-                list.layoutInfo.totalItemsCount > 0 && model.jump == null
-        }.collect { if (it) list.scrollToItem(latestEnd) }
+            if (follow && !list.isScrollInProgress && list.canScrollForward &&
+                list.layoutInfo.totalItemsCount > 0 && model.jump == null) latestEnd else null
+        }.collect { endIndex -> endIndex?.let { list.requestScrollToItem(it) } }
     }
     LaunchedEffect(model.scrollRequest) {
         if (lastRequest != model.scrollRequest) {
             lastRequest = model.scrollRequest
-            list.scrollToItem(latestEnd)
+            list.requestScrollToItem(latestEnd)
             follow = true
         }
     }
@@ -181,7 +209,7 @@ private fun Messages(data: Workspace, chat: Conversation, tight: Boolean) {
     Box(Modifier.fillMaxSize()) {
         LazyColumn(state = list, modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(horizontal = 22.dp, vertical = if (tight) 8.dp else 22.dp)) {
-            itemsIndexed(chat.lines, key = { _, it -> it.id }, contentType = { _, it -> if (it.mine) "user" else "bot" }) { i, line ->
+            itemsIndexed(chat.lines, key = { _, it -> keys[it.id] ?: it.id }, contentType = { _, it -> if (it.mine) "user" else "bot" }) { i, line ->
                 if (i > 0 && line.time - chat.lines[i - 1].time >= 10_800_000) {
                     Box(Modifier.fillMaxWidth().padding(top = 3.dp, bottom = 21.dp), contentAlignment = Alignment.Center) {
                         Label(stamp(line.time), size = 12)
@@ -190,7 +218,7 @@ private fun Messages(data: Workspace, chat: Conversation, tight: Boolean) {
                 val match = highlight?.takeIf { it.anchor.message == line.id }
                 val glow by animateColorAsState(if (match != null) Tint.copy(.14f) else Color.Transparent, label = "搜索结果")
                 Column(Modifier.fillMaxWidth().background(glow, RoundedCornerShape(16.dp))) {
-                    if (line.mine) UserLine(line, match) else BotLine(line, chat, data, match)
+                    if (line.mine) UserLine(line, chat, match) else BotLine(line, chat, data, match)
                 }
                 Spacer(Modifier.height(if (tight && i == chat.lines.lastIndex) 6.dp else if (line.mine) 23.dp else 30.dp))
             }
@@ -210,25 +238,33 @@ private fun Messages(data: Workspace, chat: Conversation, tight: Boolean) {
                 }
             }.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
                 Glyph(G.Bottom, 19, Ink, "回到最新")
-                if (chat.playing != null) Label("  正在回复", color = Ink, size = 13)
+                if (chat.playing != null || chat.desktop?.active != null) Label("  正在回复", color = Ink, size = 13)
             }
         }
     }
 }
 
 @Composable
-private fun UserLine(line: Line, match: ChatJump?) {
+private fun UserLine(line: Line, chat: Conversation, match: ChatJump?) {
     val nav = LocalNav.current
     val size = LocalChatSize.current
-    Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
-        Column(Modifier.fillMaxWidth(.88f), horizontalAlignment = Alignment.End) {
+    Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.End) {
+        if (line.files.isNotEmpty()) Column(Modifier.fillMaxWidth(.88f), horizontalAlignment = Alignment.End) {
             line.files.forEach { item ->
                 if (item.imageRatio != null) Photo(item)
                 else FileChip(item) { nav.go(Page.Preview(item)) }
                 Spacer(Modifier.height(6.dp))
             }
-            if (line.text.isNotEmpty() || line.quote.isNotEmpty()) {
-                Column(Modifier.clip(RoundedCornerShape(21.dp, 21.dp, 7.dp, 21.dp)).background(Mist)
+        }
+        if (line.text.isNotEmpty() || line.quote.isNotEmpty()) {
+            Row(Modifier.fillMaxWidth(if (chat.desktop != null) 1f else .88f),
+                horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) {
+                // Reserve the same gutter after receipt, so even long messages keep their wrapping.
+                if (chat.desktop != null) {
+                    val pending = chat.desktop.outgoing?.takeIf { it.lineId == line.id }
+                    if (pending != null) DeliveryMark(chat, pending) else Spacer(Modifier.width(38.dp))
+                }
+                Column(Modifier.weight(1f, fill = false).clip(RoundedCornerShape(21.dp, 21.dp, 7.dp, 21.dp)).background(Mist)
                     .combinedClickable(onClick = { nav.unfocus() }, onLongClickLabel = "消息操作",
                         onLongClick = { nav.sheet = Sheet.Actions(line) }).padding(horizontal = 17.dp, vertical = 11.dp)) {
                     if (line.quote.isNotEmpty()) {
@@ -240,6 +276,47 @@ private fun UserLine(line: Line, match: ChatJump?) {
                     )
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun DeliveryMark(chat: Conversation, pending: Outgoing) {
+    val nav = LocalNav.current
+    val sync = nav.model.desktop
+    val failed = sync.issue(chat.contact)
+    val delayed by produceState(false, pending.requestId) {
+        delay(600)
+        value = true
+    }
+    val device = sync.device
+    val same = device != null && device.pin == chat.desktop?.pin && device.deviceId == pending.deviceId
+    Box(Modifier.size(38.dp), contentAlignment = Alignment.Center) {
+        when {
+            !same && sync.busy -> Unit
+            !same || sync.revoked -> Action(G.Alert, "查看连接问题", 19, Danger, 38) { nav.go(Page.Desktop) }
+            failed != null -> Action(G.Alert, "重试发送", 20, Danger, 38) {
+                sync.retryOutgoing(chat.contact, pending)
+            }
+            pending.stopRequested -> Glyph(G.Clock, 16, Muted, "正在撤回")
+            delayed -> Glyph(G.Clock, 16, Muted, "等待桌面确认")
+        }
+    }
+}
+
+@Composable
+private fun ReplyDots() {
+    val size = LocalChatSize.current
+    val height = with(LocalDensity.current) { (size + 9).sp.toDp() }
+    val color = Tint
+    val phase = rememberInfiniteTransition(label = "回复进度").animateFloat(
+        0f, 1f, infiniteRepeatable(tween(1100, easing = LinearEasing)), label = "回复圆点",
+    )
+    Canvas(Modifier.height(height).width(44.dp).semantics { contentDescription = "正在回复" }) {
+        repeat(3) { index ->
+            val value = (1f - kotlin.math.abs((phase.value - .17f * index) * 3.2f - 1f)).coerceIn(0f, 1f)
+            drawCircle(color.copy(alpha = .32f + .68f * value), 3.dp.toPx(),
+                Offset((5 + index * 11).dp.toPx(), center.y - 3.dp.toPx() * value))
         }
     }
 }
@@ -280,6 +357,9 @@ private fun Author(chat: Conversation, line: Line) {
 private fun BotLine(line: Line, chat: Conversation, state: Workspace, match: ChatJump?) {
     val nav = LocalNav.current
     Author(chat, line)
+    if (line.text.isEmpty() && chat.desktop?.let {
+            line.id == "${it.active?.workId}/reply" || line.id == "${it.outgoing?.lineId}/reply"
+        } == true) ReplyDots()
     if (line.text.isNotEmpty()) {
         Box(Modifier.fillMaxWidth().combinedClickable(
             onClick = nav.unfocus, onLongClickLabel = "消息操作", onLongClick = { nav.sheet = Sheet.Actions(line) },
@@ -290,6 +370,12 @@ private fun BotLine(line: Line, chat: Conversation, state: Workspace, match: Cha
         GuideCard(line.guide) { nav.sheet = Sheet.Actions(line) }
     }
     if (line.stopped) Label("已停止生成", Modifier.padding(top = 6.dp), size = 13)
+    if (state.showReplyStats) chat.desktop?.let { desktop ->
+        val work = remember(desktop.works, line.id) {
+            desktop.works.firstOrNull { it.workId == line.id.removeSuffix("/reply") }
+        }
+        work?.statistics()?.let { Label(it, Modifier.padding(top = 6.dp), size = 12) }
+    }
     if (line.approval.isNotEmpty()) {
         state.approvals.find { it.id == line.approval }?.let {
             Spacer(Modifier.height(12.dp))
@@ -328,30 +414,54 @@ private fun Streaming(playback: Playback, chat: Conversation, tight: Boolean) {
         }
     }
     Author(chat, playback.line)
-    if (text.isEmpty()) Label(if (playback.frozenAt != null) "等待恢复连接" else "正在整理…")
+    if (text.isEmpty()) {
+        if (playback.frozenAt != null) Label("等待恢复连接") else ReplyDots()
+    }
     else RichText(text, playback.line.origin(chat.person))
     Spacer(Modifier.height(if (tight) 6.dp else 30.dp))
 }
 
 @Composable
-fun WaitingRows(chat: Conversation, offline: Boolean) {
+fun WaitingRows(chat: Conversation, offline: Boolean, compact: Boolean = false) {
     val nav = LocalNav.current
     val model = nav.model
-    if (chat.queue.isNotEmpty()) {
-        Column(Modifier.padding(bottom = 8.dp).heightIn(max = 118.dp).verticalScroll(rememberScrollState())) {
-            chat.queue.forEach { item ->
-                Row(Modifier.fillMaxWidth().padding(bottom = 3.dp).clip(RoundedCornerShape(16.dp)).background(Wash)
-                    .padding(start = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Glyph(G.Clock, 16, Muted)
-                    Label((if (offline) "待发送" else "接着答") + " · " + item.draft.summary,
-                        Modifier.padding(horizontal = 8.dp).weight(1f), Ink, lines = 1)
-                    Action(G.Edit, "编辑排队消息", 18, Muted, 42) {
-                        model.hold(item.id)
-                        nav.sheet = Sheet.EditQueued(item)
+    val items = if (compact) chat.queue.take(1) else chat.queue
+    if (items.isEmpty()) return
+    val waiting = offline || chat.desktop?.let { desk ->
+        model.desktop.status(desk.pin, offline, chat.contact) != DesktopStatus.Connected
+    } == true
+    val label = if (waiting) "待发送" else "接着答"
+    Column(Modifier.fillMaxWidth().padding(bottom = 6.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        items.forEach { item ->
+            key(item.id) {
+                Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(if (compact) Mist else Wash)
+                    .padding(start = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                    val count = chat.queue.size
+                    Row(Modifier.weight(1f).heightIn(min = 42.dp).then(
+                        if (!compact) Modifier else Modifier.clickable(onClickLabel = "查看排队消息") {
+                            nav.unfocus()
+                            nav.sheet = Sheet.Extras
+                        }
+                    ), verticalAlignment = Alignment.CenterVertically) {
+                        Glyph(G.Clock, 15, Tint)
+                        Label("$label · ${item.draft.summary}", Modifier.weight(1f)
+                            .padding(horizontal = 7.dp, vertical = if (compact) 0.dp else 7.dp),
+                            Ink, size = 13, lines = if (compact) 1 else 3)
+                        if (compact && count > 1) Label("${count} 条", color = Tint, size = 13, strong = true)
                     }
-                    Action(G.Close, "撤回排队消息", 17, Muted, 42) {
-                        model.update(chat.contact) { it.copy(queue = it.queue - item) }
-                        model.notice = "已从本机队列撤回"
+                    Action(G.Edit, "编辑排队消息", 17, Muted, 42) {
+                        // The row may have been submitted while the pointer was down.
+                        if (model.workspace.value?.get(chat.contact)?.queue?.contains(item) == true) {
+                            model.hold(item.id)
+                            nav.sheet = Sheet.EditQueued(item)
+                        }
+                    }
+                    Action(G.Close, "撤回排队消息", 16, Muted, 42) {
+                        if (model.workspace.value?.get(chat.contact)?.queue?.contains(item) == true) {
+                            model.update(chat.contact) { it.copy(queue = it.queue - item) }
+                            model.notice = "已从本机队列撤回"
+                        }
                     }
                 }
             }
