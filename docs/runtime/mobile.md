@@ -23,7 +23,7 @@ bot=./target/release/wtbot-runtime
 "$bot" pair --host 192.168.1.20 --qr
 ```
 
-4. 在手机侧栏打开「设置 → 桌面 Runtime → 扫描二维码」。首次使用需要相机权限。核对电脑地址、端口和指纹摘要后点「配对电脑」，然后选择 `reader`。如果终端折行、相机不可用或不想授予权限，去掉 `--qr` 重新生成文本码，经可信渠道复制完整的 `wtbot1.` 配对码到手机。扫码只填入配对码，不会自动连接。
+4. 在手机侧栏打开「设置 → 桌面 Runtime → 扫描二维码」。首次使用需要相机权限。核对电脑地址、端口和指纹摘要后点「配对电脑」，然后选择 `reader`。如果终端折行、相机不可用或不想授予权限，去掉 `--qr` 重新生成文本码，经可信渠道复制完整的 `wtbot1.` 配对码到手机。扫码只填入配对码，不会自动连接。若建立连接时中断，配对页会暂时保留配对码。检查网络后可再次点「配对电脑」。退出配对页或配对成功后清除输入，配对码不会写入本地存储。
 5. 配对码只有最新一枚有效，5 分钟过期，用一次即失效。重启服务也会使未使用的码失效。已配对设备在原目录、地址和端口下可重连。不要把码、设备令牌或私钥写进日志、工单或仓库。
 
 **管理 Bot** 需要电脑额外授权。在第 3 步使用 `"$bot" pair --host 192.168.1.20 --qr --manage-bots`。此设备可以新建和编辑全部 Bot，读取系统提示词和选择模型。普通设备与升级前已配对设备保留私聊权限。若要更改权限，先核对待确认消息，解除旧配对后再用新码连接。操作说明见[Bot 配置与 Android 管理](bots.md)。
@@ -69,6 +69,8 @@ bot=./target/release/wtbot-runtime
 ## 设备身份与传输
 
 [配对实现](../../runtime/src/mobile.rs)将证书、私钥与设备记录放在主机私有目录的 [mobile.sqlite](../../runtime/src/mobile/storage.rs)。目录权限为 0700，数据库为 0600。主机只存设备令牌和手机中继接入凭据的摘要。Android 从配对码取得直连地址或中继路由、桌面证书 DER 的 SHA-256 指纹和一次性密钥。[传输层](../../android/app/src/main/java/dev/wthor/wtbot/RemoteWire.kt)在发送任何配对或业务凭据前核对指定的自签证书、有效期和签名，信任依据是配对指纹。手机用 [Android Keystore](../../android/app/src/main/java/dev/wthor/wtbot/RemoteClient.kt) 加密凭据并独立存入 `noBackupFilesDir/remote-device.v1`。聊天缓存仍在应用私有的 `conversations.json` 中。
+
+对于使用公信证书的中继，Android 在[外层 WSS 连接](../../android/app/src/main/java/dev/wthor/wtbot/RelayWire.kt)中优先使用随包的 Conscrypt，按系统信任库验证证书并核对域名。仅在设备无法加载该库时使用系统 TLS 实现。握手失败不会切换实现或跳过校验。自签名中继、内层桌面连接和局域网直连仍按各自的证书指纹校验。
 
 [网络入口](../../runtime/src/client/network.rs)与本机管理命令分开。每个 TLS 连接提交一个请求，每帧使用 4 字节大端长度和 UTF-8 JSON。请求上限 512 KiB，回复单帧上限 8 MiB。配对、订阅及长轮询请求最多 4 KiB。每台主机最多 16 条手机连接，其中长轮询和订阅合计最多 8 条。长轮询休眠时释放数据库和历史页额度。查历史和配对都不会启动 Node.js。
 

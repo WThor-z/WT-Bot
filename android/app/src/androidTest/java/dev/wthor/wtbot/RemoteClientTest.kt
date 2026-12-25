@@ -49,6 +49,13 @@ class RemoteClientTest {
             assertTrue(bots.contains(JsonPrimitive("reader")))
             if (device.relay != null) {
                 assertTrue(device.preferRelay)
+                // Without the explicit pin, the test relay's self-signed certificate
+                // must fail through the public WSS provider before any grant is sent.
+                if (device.relay.pin != null) {
+                    val untrusted = RelayRoute.decode(JsonObject(device.relay.encode() - "pin"), "invalid_response")
+                    val rejected = runCatching { restarted.request(device.copy(relay = untrusted), list) }.exceptionOrNull()
+                    assertEquals("relay_tls_error", (rejected as? RemoteError)?.code)
+                }
                 val badRoute = RelayRoute.decode(
                     JsonObject(device.relay.encode() + ("pin" to JsonPrimitive("0".repeat(64)))), "invalid_response",
                 )

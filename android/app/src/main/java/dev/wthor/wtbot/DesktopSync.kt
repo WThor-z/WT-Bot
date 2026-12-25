@@ -56,14 +56,16 @@ internal class DesktopSync(private val model: ChatModel, context: Context) {
         "relay_tls_error" -> "中继证书验证失败，请核对中继地址和证书"
         "relay_denied" -> "中继接入凭据已失效，请通过直连更新远程访问或重新配对"
         "relay_changed" -> "中继地址已变更，请重新连接并核对"
-        "relay_error" -> "中继连接中断，正在重试"
+        "relay_handshake" -> if (device == null) "未能与中继建立加密连接，请检查网络后再点「配对电脑」"
+            else "中继加密连接中断，正在重试"
+        "relay_error" -> if (device == null) "中继连接中断，请再点「配对电脑」重试" else "中继连接中断，正在重试"
         "host_offline" -> "中继暂时联系不到电脑，请检查桌面服务"
         "invalid_response" -> "收到无法识别的回复，请确认两端版本"
         "credentials_error" -> "无法读写本机凭据，请重新配对"
         "conflict" -> "请求号与桌面记录不一致，已保留待确认消息"
         "too_large", "invalid_request" -> "桌面无法接收这条消息，请检查内容"
         "blocked" -> "桌面会话需要修复，请在电脑上检查数据"
-        "busy" -> "桌面繁忙，稍后自动重试"
+        "busy" -> if (device == null) "桌面繁忙，请稍后再点「配对电脑」" else "桌面繁忙，稍后自动重试"
         else -> "暂时无法连接桌面，请检查网络和电脑上的服务"
     }
 

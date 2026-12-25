@@ -2,6 +2,7 @@ package dev.wthor.wtbot
 
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
+import org.conscrypt.Conscrypt
 import org.java_websocket.client.WebSocketClient
 import org.java_websocket.drafts.Draft_6455
 import org.java_websocket.handshake.ServerHandshake
@@ -24,6 +25,15 @@ import javax.net.ssl.SSLException
 import javax.net.ssl.SSLSocket
 
 private const val CHUNK = 16 * 1024
+
+// Use the same TLS implementation across Android versions for public WSS.
+// Keep the platform trust store and HTTPS name checks. Never change the process
+// provider list or fall back to another provider after a handshake failure.
+private val publicRelayTls by lazy {
+    val available = try { Conscrypt.isAvailable() } catch (_: LinkageError) { false }
+    if (available) SSLContext.getInstance("TLS", Conscrypt.newProvider()).apply { init(null, null, null) }
+    else SSLContext.getDefault()
+}
 
 /** The outer WSS carries one stream of ciphertext. It never sees the desktop
  * pairing secret, the authenticated request or the visible response. */
@@ -87,14 +97,14 @@ internal class RelayWire(private val route: RelayRoute) : Closeable {
     @Suppress("DEPRECATION") // Bind the already verified socket, so cancellation closes the original TCP descriptor.
     fun open(context: SSLContext, payload: ByteArray): DataInputStream {
         val port = if (uri.port < 0) 443 else uri.port
-        val outer = route.pin?.let(::pinnedContext) ?: SSLContext.getDefault()
+        val outer = route.pin?.let(::pinnedContext) ?: publicRelayTls
         tcp.connect(InetSocketAddress(uri.host, port), 10_000)
         tcp.tcpNoDelay = true
         val ssl = outer.socketFactory.createSocket(tcp, uri.host, port, true) as SSLSocket
         ssl.soTimeout = 10_000
         ssl.sslParameters = ssl.sslParameters.apply { endpointIdentificationAlgorithm = "HTTPS" }
         try { ssl.startHandshake() } catch (e: SSLException) {
-            throw RemoteError(if (e.isTrustFailure()) "relay_tls_error" else "relay_error")
+            throw RemoteError(if (e.isTrustFailure()) "relay_tls_error" else "relay_handshake")
         }
         ssl.soTimeout = 35_000
         client.setSocket(ssl)

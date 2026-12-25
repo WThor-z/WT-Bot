@@ -47,7 +47,7 @@ internal fun DesktopPage(state: Workspace) {
             }
             sync.problem?.let { item { Label(it, color = Danger) } }
             if (device == null) {
-                item {
+                item(key = "pair") {
                     PairPanel(sync, state.offline)
                 }
             } else {
@@ -124,8 +124,8 @@ private fun PairPanel(sync: DesktopSync, offline: Boolean) {
     Pill(if (sync.busy) "正在连接…" else "配对电脑", G.Desktop, main = true,
         enabled = preview != null && !offline && !sync.busy) {
         nav.unfocus()
+        // Keep the code in memory for a manual retry. PairPanel leaves composition on success.
         sync.pair(code)
-        code = ""
     }
     Label("仅配对自己的电脑。配对后可查看所有桌面 Bot 私聊、发送消息和停止回复。消息由电脑交给模型服务，本地示例和群聊不上传。",
         Modifier.padding(top = 16.dp, bottom = 12.dp), size = 13)
