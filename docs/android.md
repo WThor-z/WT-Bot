@@ -72,7 +72,7 @@ Android 使用 Kotlin 和 Jetpack Compose。0.6.0 保留已有本地会话和桌
 | --- | --- |
 | `Conversation.draft` | 正在输入的文字、附件和引用。切换对象各自保留。编辑器还持有光标、选区和输入法组字状态 |
 | `Workspace.shared` | 外部分享独立暂存，确认接收方后手动发送。不能覆盖该会话的原草稿 |
-| `Conversation.queue` | 已点发送的内容进入 `Pending`。编辑队首时暂停发送该项，避免旧版抢先发出 |
+| `Conversation.queue` | 已点发送的内容进入 `Pending`。编辑时将该项的 `held` 置为真并随队列保存，旧数据默认不暂停。只有保存成功或主动取消编辑才恢复发送。页面重建保留编辑文字，进程退出后以最后落盘的内容和暂停状态为准 |
 | `Conversation.desktop` | 桌面私聊的近期历史、版本游标、待确认请求和停止意图。临时回复由 `DesktopSync` 在显示时合并 |
 | `Conversation.playing` | 本地会话的 `startNext` 通过 [SampleContent](../android/app/src/main/java/dev/wthor/wtbot/SampleContent.kt) 得到完整答案，`Playback` 按时间显示前缀。停止时只保留可见部分 |
 | `Conversation.anchor` | 当前阅读的消息与偏移。上翻后新内容不能抢走阅读位置 |
@@ -85,7 +85,7 @@ Android 使用 Kotlin 和 Jetpack Compose。0.6.0 保留已有本地会话和桌
 
 [本机迁移逻辑](../android/app/src/main/java/dev/wthor/wtbot/WorkspaceStorage.kt)按联系人合并消息，按时间排序。旧讨论标题不再作为列表入口。原本的阅读位置、置顶、排队、附件、授权归属和未处理的外部分享都转到对应会话。多个旧讨论若同时播放示例回复，会将较早的回复以完整文本并入历史，保留最近会话的播放进度。
 
-多份旧草稿保留各自的文字、附件和引用。点输入框上方的「另有 … 份旧草稿」可以切换，切换时保留原内容。发送和清空记录都不会自动发送其余草稿。没有多个草稿时，这个入口会收起。
+多份旧草稿保留各自的文字、附件和引用。点输入框上方的「另有 … 份旧草稿」可以切换，切换时保留原内容。复制附件期间暂停切换，避免文件进入另一份草稿。发送和清空记录都不会自动发送其余草稿。没有多个草稿时，这个入口会收起。
 
 ## 接入桌面服务
 

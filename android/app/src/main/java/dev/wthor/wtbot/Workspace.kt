@@ -72,7 +72,7 @@ data class Line(
 }
 
 @Serializable
-data class Pending(val draft: Draft, val id: String = newId())
+data class Pending(val draft: Draft, val id: String = newId(), val held: Boolean = false)
 
 // The final reply is stored once. Only its visible prefix changes on screen.
 @Serializable
@@ -143,17 +143,22 @@ data class Conversation(
         return copy(lines = lines + line, playing = next)
     }
 
-    fun startNext(at: Long, editing: String?): Conversation {
+    // Playback occupies the next row until finish() appends the same line.
+    fun visibleLine(index: Int) = if (index == lines.size) playing?.line else lines.getOrNull(index)
+
+    fun visibleIndex(id: String) = if (playing?.line?.id == id) lines.size else lines.indexOfFirst { it.id == id }
+
+    fun startNext(at: Long): Conversation {
         if (desktop != null) return this
         val item = queue.firstOrNull() ?: return this
-        if (playing != null || item.id == editing) return this
+        if (playing != null || item.held) return this
         val message = Line(
             id = item.id, time = at, text = item.draft.text.trim(),
             mine = true, files = item.draft.files, quote = item.draft.quote, source = item.draft.source,
         )
         val replies = SampleContent.replies(this, message, at)
         return copy(
-            queue = queue.drop(1),
+            changed = at, queue = queue.drop(1),
             lines = lines + message,
             playing = Playback(replies.first(), at, following = replies.drop(1)),
         )
@@ -269,12 +274,12 @@ data class Workspace(
         },
     )
 
-    fun advance(at: Long, editing: String? = null): Workspace {
+    fun advance(at: Long): Workspace {
         if (offline || chats.values.none { it.desktop == null && (it.playing != null || it.queue.isNotEmpty()) }) return this
         return copy(chats = chats.mapValues { (_, chat) ->
             val p = chat.playing
             val current = if (p != null && p.elapsed(at) >= p.duration) chat.finish(at) else chat
-            current.startNext(at, editing)
+            current.startNext(at)
         })
     }
 

@@ -174,11 +174,11 @@ fun Workspace.withDesktopBots(pin: String, bots: List<String>): Workspace =
     withBotCards(pin, bots.map { BotCard(it, it, "", 0) })
 
 /** Persist this snapshot before sending outgoingFor(deviceId). Retries reuse it verbatim. */
-fun Conversation.freezeDesktop(deviceId: String, editing: String? = null): Conversation {
+fun Conversation.freezeDesktop(deviceId: String): Conversation {
     val chat = desktop ?: return this
     val first = queue.firstOrNull() ?: return this
     if (deviceId.isBlank() || chat.outgoing != null || chat.active != null ||
-        first.id == editing || !first.draft.desktopReady) return this
+        first.held || !first.draft.desktopReady) return this
     return copy(
         queue = queue.drop(1),
         desktop = chat.copy(outgoing = Outgoing(first.id, first.draft.text, deviceId)),
@@ -190,6 +190,23 @@ fun Conversation.forgetDesktopOutgoing(requestId: String, deviceId: String): Con
     val chat = desktop ?: return this
     if (chat.outgoingFor(deviceId)?.requestId != requestId) return this
     return copy(desktop = chat.copy(outgoing = null))
+}
+
+// A receipt may replace the pending bubble between drawing the stop button
+// and dispatching the tap. Never transfer a tap to a different request.
+internal fun Conversation.stopFrom(rendered: Conversation): Conversation {
+    val shown = rendered.desktop ?: return this
+    val current = desktop ?: return this
+    if (current.contact != shown.contact) return this
+    val pending = shown.outgoing
+    if (pending != null) {
+        if (current.outgoing == pending) return stopDesktop()
+        val target = current.works.singleOrNull { it.matches(pending) } ?: return this
+        if (target.finished || target.stopRequested || current.stopWorkId != null) return this
+        return copy(desktop = current.copy(stopWorkId = target.workId))
+    }
+    val id = shown.active?.workId ?: return this
+    return if (current.outgoing == null && current.active?.workId == id) stopDesktop() else this
 }
 
 /** Keep cancellation durable until the host acknowledges it or returns the actual result. */

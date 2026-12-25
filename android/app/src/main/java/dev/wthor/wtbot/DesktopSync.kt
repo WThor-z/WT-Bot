@@ -280,7 +280,7 @@ internal class DesktopSync(private val model: ChatModel, context: Context) {
             return
         }
         val visible = visibleActivities.value > 0
-        val wanted = state.syncContacts(target, model.current, model.editing, background.enabled)
+        val wanted = state.syncContacts(target, model.current, background.enabled)
         if (wanted.isEmpty()) background.stop()
         else if (visible) background.startIfEnabled()
         if (!visible && !background.requested) {
@@ -311,12 +311,7 @@ internal class DesktopSync(private val model: ChatModel, context: Context) {
     fun wake(id: String) { interrupts[id]?.trySend(Unit) }
 
     fun stop(chat: Conversation) {
-        model.update(chat.contact) { current ->
-            // A tap on a stale frame cannot stop the next work.
-            if (current.desktop?.active?.workId == chat.desktop?.active?.workId &&
-                current.desktop?.outgoing?.requestId == chat.desktop?.outgoing?.requestId) current.stopDesktop()
-            else current
-        }
+        model.update(chat.contact) { it.stopFrom(chat) }
         wake(chat.contact)
     }
 
@@ -351,9 +346,9 @@ internal class DesktopSync(private val model: ChatModel, context: Context) {
                     }
                     !desk.initialized -> fetch(target, id, initial = true)
                     desk.active != null -> interruptible(interrupt) { watch(target, id, desk.active!!.workId) }
-                    desk.outgoing == null && chat.queue.isNotEmpty() && chat.queue.first().id != model.editing -> {
+                    desk.outgoing == null && chat.queue.isNotEmpty() && !chat.queue.first().held -> {
                         check(chat.queue.first().draft.desktopReady)
-                        model.update(id) { it.freezeDesktop(target.deviceId, model.editing) }
+                        model.update(id) { it.freezeDesktop(target.deviceId) }
                     }
                     else -> interruptible(interrupt) { fetch(target, id, initial = false) }
                 }
@@ -388,8 +383,8 @@ internal class DesktopSync(private val model: ChatModel, context: Context) {
                 put("waitMs", 16_000)
             }
         })
-        val page = withContext(Dispatchers.Default) { Json.decodeFromJsonElement<List<DesktopWork>>(data) }
-        model.update(id) { if (initial) it.mergeDesktopHistory(page) else it.mergeDesktopChanges(page) }
+        val page = withContext(Dispatchers.Default) { remoteData { Json.decodeFromJsonElement<List<DesktopWork>>(data) } }
+        model.update(id) { remoteData { if (initial) it.mergeDesktopHistory(page) else it.mergeDesktopChanges(page) } }
         // A full idle poll already took 16 s. Avoid another pair of WSS/TLS
         // handshakes until roughly a minute has passed. Foreground, send and
         // stop interrupt the wait. An active reply uses watch(), never this path.
@@ -399,8 +394,8 @@ internal class DesktopSync(private val model: ChatModel, context: Context) {
     }
 
     private suspend fun applyReceipt(id: String, data: JsonElement) {
-        val w = withContext(Dispatchers.Default) { Json.decodeFromJsonElement<DesktopWork>(data) }
-        model.update(id) { it.mergeDesktop(w) }
+        val w = withContext(Dispatchers.Default) { remoteData { Json.decodeFromJsonElement<DesktopWork>(data) } }
+        model.update(id) { remoteData { it.mergeDesktop(w) } }
         if (w.finished && progress[id]?.id == w.workId) progress.remove(id)
     }
 
@@ -459,7 +454,7 @@ internal class DesktopSync(private val model: ChatModel, context: Context) {
             put("limit", 20)
             before?.let { put("before", it) }
         })
-        val page = withContext(Dispatchers.Default) { Json.decodeFromJsonElement<List<DesktopWork>>(data) }
+        val page = withContext(Dispatchers.Default) { remoteData { Json.decodeFromJsonElement<List<DesktopWork>>(data) } }
         // After pairing again an old receipt may only be visible in the archive. Confirm
         // that exact request without moving the changes cursor or caching the entire page.
         val pending = remote(chat.contact).outgoing
@@ -481,10 +476,10 @@ internal class DesktopSync(private val model: ChatModel, context: Context) {
 // With background sync enabled, a reply stays subscribed even after switching
 // chats. Idle private chats other than the current one never acquire a socket.
 internal fun Workspace.syncContacts(
-    target: RemoteDevice, current: String, editing: String?, background: Boolean,
+    target: RemoteDevice, current: String, background: Boolean,
 ): Set<String> = chats.values.asSequence().filter {
     val remote = it.desktop ?: return@filter false
     remote.pin == target.pin && (it.contact == current || remote.stopWorkId != null ||
         remote.outgoingFor(target.deviceId) != null || (background && remote.active != null) ||
-        (it.queue.isNotEmpty() && it.queue.first().id != editing && remote.outgoing == null))
+        (it.queue.isNotEmpty() && !it.queue.first().held && remote.outgoing == null))
 }.sortedByDescending { it.contact == current }.take(4).map { it.contact }.toSet()

@@ -143,7 +143,10 @@ fun Sheets(state: Workspace, chat: Conversation) {
         return
     }
     ModalBottomSheet(
-        onDismissRequest = { nav.sheet = null }, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        onDismissRequest = {
+            if (sheet is Sheet.EditQueued) model.finishQueueEdit(sheet, null)
+            else nav.sheet = null
+        }, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
         shape = RoundedCornerShape(topStart = 26.dp, topEnd = 26.dp), containerColor = Paper, contentColor = Ink,
     ) {
         key(sheet) {
@@ -214,6 +217,7 @@ fun Sheets(state: Workspace, chat: Conversation) {
                         Label("当前内容会保留，切换后可以继续编辑。", Modifier.padding(10.dp))
                         chat.savedDrafts.forEachIndexed { index, draft ->
                             Option(G.Edit, draft.summary.ifBlank { draft.quote }.take(80), arrow = false) {
+                                if (model.importing) return@Option
                                 model.update(chat.contact) { it.switchDraft(index) }
                                 nav.sheet = null
                                 nav.focusInput++
@@ -287,14 +291,16 @@ fun Sheets(state: Workspace, chat: Conversation) {
                         }
                     }
                     is Sheet.EditQueued -> {
-                        val pending = sheet.pending
-                        DisposableEffect(pending.id) { onDispose { model.hold(null) } }
-                        Editor("编辑待发送消息", pending.draft.text, "待发送内容", allowBlank = pending.draft.files.isNotEmpty()) { text ->
-                            val updated = pending.draft.copy(text = text)
-                            if (chat.desktop == null || updated.desktopReady) {
-                                model.update(chat.contact) { it.editQueued(pending.copy(draft = updated)) }
-                            } else model.notice = "消息过长，原待发内容已保留。"
+                        var invalid by remember { mutableStateOf(false) }
+                        Row(Modifier.fillMaxWidth().padding(bottom = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Action(G.Close, "取消", 20, Muted, 40) { model.finishQueueEdit(sheet, null) }
+                            Label("编辑待发送消息", Modifier.weight(1f), Ink, 17, true)
+                            Pill("保存", main = true, enabled = sheet.text.isNotBlank() || sheet.pending.draft.files.isNotEmpty()) {
+                                invalid = !model.finishQueueEdit(sheet, sheet.text.trim())
+                            }
                         }
+                        if (invalid) Label("消息过长或格式不支持，请修改后再保存。原消息仍暂停发送。", color = Danger)
+                        InputBox(sheet.text, "待发送内容", focus = true) { sheet.text = it; invalid = false }
                     }
                     is Sheet.ChangeRequest -> {
                         val request = state.approvals.first { it.id == sheet.id }

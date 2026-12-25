@@ -5,11 +5,16 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
+import android.content.BroadcastReceiver
+import android.content.IntentFilter
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
+import android.os.Handler
+import android.os.Looper
+import androidx.core.content.ContextCompat
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -104,10 +109,25 @@ internal class DesktopBackground(private val app: Context, private val model: Ch
 
 class DesktopConnectionService : Service() {
     private lateinit var model: ChatModel
+    private val main = Handler(Looper.getMainLooper())
+    private val notificationChange = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) = model.desktop.background.checkNotifications()
+    }
+    private val recheck = object : Runnable {
+        override fun run() {
+            val background = model.desktop.background
+            background.checkNotifications()
+            if (background.running) main.postDelayed(this, 60_000)
+        }
+    }
 
     override fun onCreate() {
         super.onCreate()
         model = ChatModel.acquire(application)
+        ContextCompat.registerReceiver(this, notificationChange, IntentFilter().apply {
+            addAction(NotificationManager.ACTION_NOTIFICATION_CHANNEL_BLOCK_STATE_CHANGED)
+            addAction(NotificationManager.ACTION_APP_BLOCK_STATE_CHANGED)
+        }, ContextCompat.RECEIVER_NOT_EXPORTED)
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -129,6 +149,8 @@ class DesktopConnectionService : Service() {
                 startForeground(NOTIFICATION, notification)
             }
             background.attach(this)
+            main.removeCallbacks(recheck)
+            main.post(recheck)
         } catch (_: RuntimeException) {
             background.startFailed()
             model.desktop.reconcile()
@@ -138,6 +160,8 @@ class DesktopConnectionService : Service() {
     }
 
     override fun onDestroy() {
+        main.removeCallbacks(recheck)
+        unregisterReceiver(notificationChange)
         model.desktop.background.detach(this)
         stopForeground(STOP_FOREGROUND_REMOVE)
         model.release()

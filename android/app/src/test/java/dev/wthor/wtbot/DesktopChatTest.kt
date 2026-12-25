@@ -12,6 +12,18 @@ class DesktopChatTest {
     private val initial: Workspace = local.withDesktopBots(pin, listOf(bot))
     private val blank: Conversation = initial[id]
 
+    @Test fun malformedWorkPausesSyncWithoutTreatingCancellationAsAProtocolError() {
+        val wrong = Json.encodeToString(work(1)).replace("done", "unknown")
+        for (payload in listOf("{}", wrong)) {
+            val error = assertThrows(RemoteError::class.java) {
+                remoteData { Json.decodeFromString<DesktopWork>(payload) }
+            }
+            assertEquals("invalid_response", error.code)
+        }
+        val cancel = java.util.concurrent.CancellationException()
+        assertSame(cancel, assertThrows(cancel.javaClass) { remoteData { throw cancel } })
+    }
+
     @Test fun receiptKeepsBothRowsInPlaceAndSeparatesDevices() {
         val sending = blank.copy(queue = listOf(Pending(Draft("hello")))).freezeDesktop("phone")
         val desk = checkNotNull(sending.desktop)
@@ -57,18 +69,19 @@ class DesktopChatTest {
     @Test fun backgroundOnlyTracksMatchingDesktopAndUnfinishedWork() {
         val phone = RemoteDevice("host", 443, pin, "phone", "test")
         val active = initial.update(id) { it.mergeDesktop(work(1, "admitted")) }
-        assertEquals(setOf(id), initial.syncContacts(phone, id, null, true))
-        assertTrue(initial.syncContacts(phone, "club", null, true).isEmpty())
-        assertTrue(active.syncContacts(phone, "club", null, false).isEmpty())
-        assertEquals(setOf(id), active.syncContacts(phone, "club", null, true))
-        assertTrue(active.syncContacts(phone.copy(pin = "cd".repeat(32)), id, null, true).isEmpty())
+        assertEquals(setOf(id), initial.syncContacts(phone, id, true))
+        assertTrue(initial.syncContacts(phone, "club", true).isEmpty())
+        assertTrue(active.syncContacts(phone, "club", false).isEmpty())
+        assertEquals(setOf(id), active.syncContacts(phone, "club", true))
+        assertTrue(active.syncContacts(phone.copy(pin = "cd".repeat(32)), id, true).isEmpty())
         val done = active.update(id) { it.mergeDesktop(work(1, "done", 2)) }
-        assertTrue(done.syncContacts(phone, "isle", null, true).isEmpty())
+        assertTrue(done.syncContacts(phone, "isle", true).isEmpty())
         val queued = done.update(id) { it.copy(draft = Draft("排队")) }.submit(id, 2)
-        assertTrue(queued.syncContacts(phone, "club", queued[id].queue.first().id, true).isEmpty())
-        assertEquals(setOf(id), queued.syncContacts(phone, "club", null, true))
+        val held = queued.update(id) { it.editQueued(it.queue.first().copy(held = true)) }
+        assertTrue(held.syncContacts(phone, "club", true).isEmpty())
+        assertEquals(setOf(id), queued.syncContacts(phone, "club", true))
         val frozen = queued.update(id) { it.freezeDesktop("other") }
-        assertTrue(frozen.syncContacts(phone, "club", null, true).isEmpty())
+        assertTrue(frozen.syncContacts(phone, "club", true).isEmpty())
     }
 
     @Test fun foregroundAndServiceShareFourSlotsAndKeepTheCurrentBot() {
@@ -79,7 +92,7 @@ class DesktopChatTest {
             val contact = desktopContact(pin, name)
             state = state.update(contact) { it.copy(draft = Draft("排队")) }.submit(contact, 2)
         }
-        val wanted = state.syncContacts(phone, id, null, true)
+        val wanted = state.syncContacts(phone, id, true)
         assertEquals(4, wanted.size)
         assertEquals(id, wanted.first())
     }
@@ -117,8 +130,9 @@ class DesktopChatTest {
         assertEquals(2, chat.queue.size)
         assertNull(chat.playing)
         assertTrue(chat.lines.isEmpty())
-        assertEquals(chat, chat.startNext(99, null))
-        assertEquals(chat, chat.freezeDesktop("phone", editing = item.id))
+        assertEquals(chat, chat.startNext(99))
+        val held = restart(chat.editQueued(item.copy(held = true)))
+        assertEquals(held, held.freezeDesktop("phone"))
         val frozen = restart(chat.freezeDesktop("phone"))
         val outgoing = Outgoing(item.id, text, "phone")
         assertEquals(outgoing, frozen.desktop!!.outgoingFor("phone"))
@@ -155,6 +169,19 @@ class DesktopChatTest {
         assertNull(abandoned.desktop!!.outgoing)
         assertEquals(restored.queue, abandoned.queue)
         assertEquals(restored, initial.update(id) { restored }.clearHistory(id)[id])
+    }
+
+    @Test fun staleStopFollowsOnlyTheMatchingRequestAcrossReceipt() {
+        val shown = blank.copy(queue = listOf(Pending(Draft("问题1"), "r1"))).freezeDesktop("phone")
+        val current = shown.mergeDesktop(work(1, "admitted"))
+        assertEquals("w1", restart(current.stopFrom(shown)).desktop!!.stopWorkId)
+        val next = current.mergeDesktop(work(1, "done", 2)).mergeDesktop(work(2, "queued", 3))
+        assertEquals(next, next.stopFrom(shown))
+        assertEquals(next, next.stopFrom(current))
+        for (other in listOf(work(1, "queued", device = "other"), work(1, "queued", text = "不同"))) {
+            val foreign = blank.mergeDesktop(other)
+            assertEquals(foreign, foreign.stopFrom(shown))
+        }
     }
 
     @Test fun stopIntentSurvivesBeforeAndAfterReceiptButCannotOverrideAnActualAnswer() {

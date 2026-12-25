@@ -70,7 +70,9 @@ sealed interface Sheet {
     data class Mention(val onMention: (String) -> Unit) : Sheet
     data class Manage(val id: String) : Sheet
     data class Actions(val line: Line) : Sheet
-    data class EditQueued(val pending: Pending) : Sheet
+    class EditQueued(val contact: String, val pending: Pending) : Sheet {
+        var text by mutableStateOf(pending.draft.text)
+    }
     data class ChangeRequest(val id: String) : Sheet
     data class EditMemory(val note: Memory) : Sheet
     data object Drafts : Sheet
@@ -91,7 +93,15 @@ class Nav(val model: ChatModel, val context: Context, val drawer: DrawerMotion, 
     var pages: List<Page>
         get() = model.pages
         private set(value) { model.pages = value }
-    var sheet by mutableStateOf<Sheet?>(null)
+    private var transientSheet by mutableStateOf<Sheet?>(null)
+    var sheet: Sheet?
+        get() = model.queueEditor ?: transientSheet
+        set(value) {
+            // Navigation may interrupt editing. Leave that item held until
+            // the user explicitly saves, cancels or removes it.
+            model.queueEditor = value as? Sheet.EditQueued
+            transientSheet = value.takeUnless { it is Sheet.EditQueued }
+        }
     var focusInput by mutableIntStateOf(0)
     val visiting get() = model.visits.isNotEmpty()
     val localFiles = LocalFiles(context)

@@ -143,7 +143,7 @@ private fun Messages(data: Workspace, chat: Conversation, tight: Boolean) {
     val model = nav.model
     val scope = rememberCoroutineScope()
     val end = chat.lines.size + if (chat.playing != null) 1 else 0
-    val start = remember { chat.lines.indexOfFirst { it.id == chat.anchor.message } }
+    val start = remember { chat.visibleIndex(chat.anchor.message) }
     // The per-contact anchor owns restoration. Saving a second pixel index via rememberSaveable
     // would put readers at the previous top line after a font or orientation change.
     val list = remember {
@@ -155,7 +155,7 @@ private fun Messages(data: Workspace, chat: Conversation, tight: Boolean) {
     val keys = remember(chat.desktop?.works, chat.desktop?.outgoing) { chat.desktop?.messageKeys().orEmpty() }
     var lastRequest by remember { mutableIntStateOf(model.scrollRequest) }
     fun saveAnchor() {
-        val item = latestChat.lines.getOrNull(list.firstVisibleItemIndex)
+        val item = latestChat.visibleLine(list.firstVisibleItemIndex)
         val anchor = if (follow || item == null || !list.canScrollForward) Anchor()
             else Anchor(item.id, list.firstVisibleItemScrollOffset)
         if (anchor != latestChat.anchor) model.update(chat.contact) { it.copy(anchor = anchor) }
@@ -197,7 +197,7 @@ private fun Messages(data: Workspace, chat: Conversation, tight: Boolean) {
     }
     LaunchedEffect(model.jump) {
         val target = model.jump?.takeIf { it.contact == chat.contact } ?: return@LaunchedEffect
-        val index = latestChat.lines.indexOfFirst { it.id == target.anchor.message }
+        val index = latestChat.visibleIndex(target.anchor.message)
         follow = false
         if (index >= 0) list.scrollToItem(index, target.anchor.offset)
         else list.scrollToItem(latestEnd)
@@ -445,7 +445,8 @@ fun WaitingRows(chat: Conversation, offline: Boolean, compact: Boolean = false) 
                         }
                     ), verticalAlignment = Alignment.CenterVertically) {
                         Glyph(G.Clock, 15, Tint)
-                        Label("$label · ${item.draft.summary}", Modifier.weight(1f)
+                        val status = if (item.held) "编辑中" else label
+                        Label("$status · ${item.draft.summary}", Modifier.weight(1f)
                             .padding(horizontal = 7.dp, vertical = if (compact) 0.dp else 7.dp),
                             Ink, size = 13, lines = if (compact) 1 else 3)
                         if (compact && count > 1) Label("${count} 条", color = Tint, size = 13, strong = true)
@@ -453,8 +454,9 @@ fun WaitingRows(chat: Conversation, offline: Boolean, compact: Boolean = false) 
                     Action(G.Edit, "编辑排队消息", 17, Muted, 42) {
                         // The row may have been submitted while the pointer was down.
                         if (model.workspace.value?.get(chat.contact)?.queue?.contains(item) == true) {
-                            model.hold(item.id)
-                            nav.sheet = Sheet.EditQueued(item)
+                            val held = item.copy(held = true)
+                            model.update(chat.contact) { it.editQueued(held) }
+                            nav.sheet = Sheet.EditQueued(chat.contact, held)
                         }
                     }
                     Action(G.Close, "撤回排队消息", 16, Muted, 42) {
@@ -476,7 +478,7 @@ fun DraftExtras(chat: Conversation) {
     val draft = chat.draft
     if (chat.savedDrafts.isNotEmpty()) {
         Row(Modifier.fillMaxWidth().heightIn(min = 46.dp).clip(RoundedCornerShape(14.dp))
-            .clickable { nav.unfocus(); nav.sheet = Sheet.Drafts }.padding(horizontal = 12.dp),
+            .clickable(enabled = !model.importing) { nav.unfocus(); nav.sheet = Sheet.Drafts }.padding(horizontal = 12.dp),
             verticalAlignment = Alignment.CenterVertically) {
             Label("另有 ${chat.savedDrafts.size} 份旧草稿", Modifier.weight(1f), Tint)
             Glyph(G.Next, 14, Tint)

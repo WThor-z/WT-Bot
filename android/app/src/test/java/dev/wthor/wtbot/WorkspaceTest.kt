@@ -60,7 +60,8 @@ class WorkspaceTest {
     @Test fun editingCanCrossTheEndOfAStreamWithoutSendingTheOldVersion() {
         val busy = initial.post("展开").post("这一条要改").post("撤回我")
         val original = busy.get("isle").queue.first()
-        val editing = busy.advance(clock + 200_000, original.id)
+        val held = busy.update("isle") { it.editQueued(original.copy(held = true)) }
+        val editing = restart(held).advance(clock + 200_000)
         assertNull(editing.get("isle").playing)
         val edited = editing.update("isle") {
             it.copy(queue = it.queue.dropLast(1)).editQueued(original.copy(draft = Draft("只讲第一段")))
@@ -70,6 +71,18 @@ class WorkspaceTest {
         assertEquals("只讲第一段", delivered.lines.last().text)
         assertEquals(original.id, delivered.lines.last().id)
         assertTrue(delivered.lines.none { it.text == "这一条要改" || it.text == "撤回我" })
+    }
+
+    @Test fun playbackAnchorAndQueueOrderSurviveCompletion() {
+        val busy = initial.post("开始").post("排队").post("中间发言", clock + 1, "leaf")
+        val chat = busy["isle"]
+        val id = chat.playing!!.line.id
+        val index = chat.visibleIndex(id)
+        assertEquals(id, chat.visibleLine(index)?.id)
+        val next = restart(busy).advance(clock + 200_000)
+        assertEquals(index, next["isle"].visibleIndex(id))
+        assertEquals(id, next["isle"].visibleLine(index)?.id)
+        assertEquals("isle", next.ordered.first().contact)
     }
 
     @Test fun interruptedStreamKeepsItsPrefixAndNeverRestartsWhenStopped() {

@@ -123,8 +123,9 @@ class ChatModel private constructor(private val app: Application) {
     internal val desktop = DesktopSync(this, app)
     private val ready = CompletableDeferred<Unit>()
     private var wake: Job? = null
-    internal var editing: String? = null
-        private set
+    // Only retain this data-only editor across Activity recreation. Other
+    // sheets can hold callbacks tied to the old Activity.
+    internal var queueEditor by mutableStateOf<Sheet.EditQueued?>(null)
     private val files = LocalFiles(app)
     lateinit var cover: ImageBitmap
         private set
@@ -224,7 +225,7 @@ class ChatModel private constructor(private val app: Application) {
     }
 
     fun change(transform: (Workspace) -> Workspace) {
-        val next = transform(_workspace.value ?: return).advance(now(), editing)
+        val next = transform(_workspace.value ?: return).advance(now())
         if (_workspace.value != next) publish(next)
     }
 
@@ -238,11 +239,18 @@ class ChatModel private constructor(private val app: Application) {
         desktop.reconcile()
     }
 
-    fun hold(id: String?) {
-        editing = id
-        change { it }
-        desktop.reconcile()
-        if (id == null) desktop.wake(current)
+    fun finishQueueEdit(editor: Sheet.EditQueued, text: String?): Boolean {
+        if (queueEditor !== editor) return false
+        val pending = editor.pending
+        val draft = if (text == null) pending.draft else pending.draft.copy(text = text)
+        val chat = workspace.value?.chats?.get(editor.contact) ?: return false
+        if (text != null && chat.desktop != null && !draft.desktopReady) return false
+        update(editor.contact) {
+            it.editQueued(pending.copy(draft = draft, held = false))
+        }
+        queueEditor = null
+        desktop.wake(editor.contact)
+        return true
     }
 
     fun send(id: String = current, fromShare: Boolean = false) {
@@ -270,7 +278,7 @@ class ChatModel private constructor(private val app: Application) {
             // Publish an editable queue only when a send really has to wait.
             if (submitted !== current && device != null && desktop.connected && !current.offline &&
                 target.desktop?.initialized == true && target.queue.isEmpty()
-            ) submitted.update(id) { it.freezeDesktop(device.deviceId, editing) }
+            ) submitted.update(id) { it.freezeDesktop(device.deviceId) }
             else submitted
         }
         if (fromShare) shareRequested = false

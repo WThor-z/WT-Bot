@@ -49,13 +49,19 @@ internal suspend fun readBotCatalog(request: suspend (JsonObject) -> JsonElement
             legacy = true
             continue
         }
-        val page = if (legacy) {
-            BotCatalog.Empty.copy(bots = Json.decodeFromJsonElement<List<String>>(data).map {
-                BotCard(it, it, "", 0)
-            })
-        } else Json.decodeFromJsonElement<BotCatalog>(data)
-        require(page.bots.size <= 128)
-        for (card in page.bots) require(cards.put(card.botId, card) == null)
+        val page = remoteData {
+            val decoded = if (legacy) {
+                BotCatalog.Empty.copy(bots = Json.decodeFromJsonElement<List<String>>(data).map {
+                    BotCard(it, it, "", 0)
+                })
+            } else Json.decodeFromJsonElement<BotCatalog>(data)
+            require(decoded.bots.size <= 128)
+            for (card in decoded.bots) {
+                require(card.botId.isNotBlank() && '\u0000' !in card.botId && card.botId.encodeToByteArray().size <= 256)
+                require(cards.put(card.botId, card) == null)
+            }
+            decoded
+        }
         previous = page
         if (page.bots.size < 128) break
     }

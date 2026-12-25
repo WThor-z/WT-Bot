@@ -100,7 +100,7 @@ fun DetailsDrawer(state: Workspace, chat: Conversation, visible: Boolean, height
                     nav.sheet = Sheet.Confirm("清空聊天记录？",
                         "将删除「${person.name}」的本机消息、排队内容、附件副本和授权记录。草稿和记忆会保留。此操作无法撤销。", "清空") {
                         nav.model.change { it.clearHistory(chat.contact) }
-                        nav.show(chat.contact)
+                        nav.slide(ChatPane.Chat)
                     }
                 }
             }

@@ -51,6 +51,14 @@ class BotManagementTest {
         assertTrue(readOnly.models.isEmpty())
     }
 
+    @Test fun duplicateCatalogIdsAreProtocolErrors() {
+        val page = BotCatalog(true, listOf(first.card(), first.card()), models)
+        val error = assertThrows(RemoteError::class.java) {
+            runBlocking { readBotCatalog { Json.encodeToJsonElement(page) } }
+        }
+        assertEquals("invalid_response", error.code)
+    }
+
     @Test fun anAuthorizationFailureCannotBecomeAnOldHost() {
         for (reason in listOf("forbidden", "unauthorized", "timeout")) {
             var count = 0

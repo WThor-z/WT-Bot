@@ -174,7 +174,7 @@ class RemoteWireTest {
             assertEquals("first", request.getValue("id").jsonPrimitive.content)
             socket.reply("""{"event":"ping"}""")
             socket.reply("""{"event":"state","work":{"workId":"first","finishedAtMs":null}}""")
-            socket.reply("""{"event":"progress","workId":"first","text":"正"}""")
+            socket.reply("""{"event":"progress","workId":"first","epoch":1,"seq":1,"text":"正"}""")
             socket.reply("""{"event":"state","work":{"workId":"first","finishedAtMs":123}}""")
         }) { port ->
             val events = mutableListOf<String>()

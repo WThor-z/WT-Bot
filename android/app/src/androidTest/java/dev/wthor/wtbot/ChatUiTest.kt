@@ -75,6 +75,23 @@ class ChatUiTest {
         ui.runOnIdle { assertEquals("明天见", state().get("club").draft.text) }
     }
 
+    @Test fun recreatedEditorHoldsTheOriginalEvenWhenTheQueueCanResume() {
+        ui.runOnIdle { model.change { it.setOffline(true, now()) } }
+        input().performTextInput("不能误发")
+        icon("发送").performClick()
+        icon("编辑排队消息").performClick()
+        icon("待发送内容").performTextReplacement("修改后发送")
+        ui.runOnIdle { model.change { it.setOffline(false, now()) } }
+        ui.activityRule.scenario.recreate()
+        icon("待发送内容").assertTextContains("修改后发送")
+        ui.runOnIdle {
+            assertTrue(state()["isle"].queue.single().held)
+            assertTrue(state()["isle"].lines.none { it.text == "不能误发" })
+        }
+        text("保存").performClick()
+        ui.runOnIdle { assertEquals("修改后发送", state()["isle"].lines.last().text) }
+    }
+
     @Test fun offlineQueueCanBeEditedRemovedAndResumed() {
         ui.runOnIdle { model.change { it.setOffline(true, now()) } }
         input().performTextInput("第一句")
@@ -199,6 +216,45 @@ class ChatUiTest {
             assertEquals("lens", model.current)
             assertEquals(original.copy(pinned = true), state()["lens"])
         }
+    }
+
+    @Test fun clearDuringMemberVisitKeepsTheGroupReturnPath() {
+        ui.runOnIdle { model.open("club") }
+        icon("对话详情").performClick()
+        text("拾光").performScrollTo().performClick()
+        ui.runOnIdle { model.update { it.copy(lines = listOf(Line(text = "临时消息"))) } }
+        icon("对话详情").performClick()
+        text("清空聊天记录").performScrollTo().performClick()
+        text("清空").performClick()
+        icon("返回").performClick()
+        text("对话详情").assertIsDisplayed()
+        ui.runOnIdle {
+            assertEquals("club", model.current)
+            assertTrue(state()["lens"].lines.isEmpty())
+        }
+    }
+
+    @Test fun invalidDesktopEditKeepsQueuePaused() {
+        val pin = "ab".repeat(32)
+        val key = desktopContact(pin, "bot")
+        ui.runOnIdle {
+            model.change { it.withDesktopBots(pin, listOf("bot")).update(key) { chat ->
+                chat.copy(queue = listOf(Pending(Draft("旧消息"))))
+            } }
+            model.open(key)
+        }
+        icon("编辑排队消息").performClick()
+        icon("待发送内容").performTextReplacement("无效\u0000消息")
+        text("保存").performClick()
+        icon("待发送内容").assertExists()
+        ui.runOnIdle {
+            val chat = state()[key]
+            assertTrue(chat.queue.single().held)
+            assertEquals(chat, chat.freezeDesktop("phone"))
+        }
+        icon("待发送内容").performTextReplacement("新消息")
+        text("保存").performClick()
+        ui.runOnIdle { assertEquals("新消息", state()[key].freezeDesktop("phone").desktop!!.outgoing!!.text) }
     }
 
     @Test fun clearOnlyAppliesAfterConfirmationAndKeepsTheChatUsable() {

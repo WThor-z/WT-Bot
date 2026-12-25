@@ -34,6 +34,16 @@ internal fun SSLException.isTrustFailure(): Boolean =
         it is SSLPeerUnverifiedException || it is GeneralSecurityException
     }
 
+// Apply only to decoded peer data. Keep transport and cancellation failures
+// intact, and never include a JSON excerpt in an error message.
+internal inline fun <T> remoteData(read: () -> T): T = try {
+    read()
+} catch (_: IllegalArgumentException) {
+    throw RemoteError("invalid_response")
+} catch (_: NoSuchElementException) {
+    throw RemoteError("invalid_response")
+}
+
 private const val REQUEST_LIMIT = 512 * 1024
 private const val REPLY_LIMIT = 8 * 1024 * 1024
 private const val INVITE_PREFIX = "wtbot1."
@@ -306,9 +316,20 @@ internal object RemoteWire {
                 val frame = next() as? JsonObject ?: throw RemoteError("invalid_response")
                 when (frame.string("event")) {
                     "ping" -> continue
-                    "progress" -> onFrame(frame)
+                    "progress" -> {
+                        remoteData {
+                            require(frame.string("workId") == id)
+                            for (key in listOf("epoch", "seq")) {
+                                val number = frame.getValue(key).jsonPrimitive
+                                require(!number.isString && number.long > 0)
+                            }
+                            require(frame.getValue("text").jsonPrimitive.isString)
+                        }
+                        onFrame(frame)
+                    }
                     "state" -> {
                         val work = frame["work"] as? JsonObject ?: throw RemoteError("invalid_response")
+                        if (work.string("workId") != id) throw RemoteError("invalid_response")
                         val finished = work["finishedAtMs"] as? JsonPrimitive
                         onFrame(frame)
                         if (finished != null && !finished.isString && finished.longOrNull != null) break
