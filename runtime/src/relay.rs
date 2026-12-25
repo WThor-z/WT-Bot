@@ -8,15 +8,20 @@ use serde::{Deserialize, Serialize};
 use std::{
     fs::{self, OpenOptions},
     io::Write,
-    net::SocketAddr,
-    os::unix::fs::{MetadataExt, OpenOptionsExt},
-    path::{Path, PathBuf},
+    path::Path,
     sync::Arc,
     time::Duration,
 };
+#[cfg(unix)]
+use std::{
+    net::SocketAddr,
+    os::unix::fs::{MetadataExt, OpenOptionsExt},
+    path::PathBuf,
+};
+#[cfg(unix)]
+use tokio::net::TcpListener;
 use tokio::{
     io::{AsyncRead, AsyncWrite},
-    net::TcpListener,
     time::timeout,
 };
 use tokio_rustls::{
@@ -32,8 +37,11 @@ use tokio_tungstenite::{
 };
 use zeroize::Zeroizing;
 
+#[cfg(unix)]
 pub mod gateway;
+#[cfg(unix)]
 mod keys;
+#[cfg(unix)]
 pub use keys::FileRoutes;
 
 pub const HANDSHAKE: Duration = Duration::from_secs(10);
@@ -110,11 +118,10 @@ pub fn proof(data: &str) -> String {
 }
 
 pub fn save(dir: &Path, name: &str, bytes: &[u8]) -> Result<()> {
-    let mut file = OpenOptions::new()
-        .create_new(true)
-        .write(true)
-        .mode(0o600)
-        .open(dir.join(name))?;
+    let mut opts = OpenOptions::new();
+    #[cfg(unix)]
+    opts.mode(0o600);
+    let mut file = opts.create_new(true).write(true).open(dir.join(name))?;
     file.write_all(bytes)?;
     file.sync_all()?;
     Ok(())
@@ -145,11 +152,16 @@ pub fn initialize(dir: &Path, host: String) -> Result<()> {
 }
 
 pub fn read_key(path: &Path) -> Result<Zeroizing<Vec<u8>>> {
+    #[cfg(windows)]
+    crate::windows::check_file(path)?;
+    #[cfg(unix)]
     let meta = fs::symlink_metadata(path)?;
+    #[cfg(unix)]
     ensure!(
         meta.is_file() && meta.mode() & 0o077 == 0 && meta.len() <= 16384 && meta.nlink() == 1,
         "expected a private key file (0600)"
     );
+    ensure!(fs::metadata(path)?.len() <= 16384, "credential too large");
     Ok(Zeroizing::new(fs::read(path)?))
 }
 
@@ -178,6 +190,7 @@ pub fn acceptor(dir: &Path) -> Result<TlsAcceptor> {
     Ok(TlsAcceptor::from(Arc::new(settings)))
 }
 
+#[cfg(unix)]
 pub async fn serve(dir: PathBuf, bind: SocketAddr, behind_proxy: bool) -> Result<()> {
     private_dir(&dir)?;
     ensure!(
@@ -198,6 +211,10 @@ pub async fn serve(dir: PathBuf, bind: SocketAddr, behind_proxy: bool) -> Result
     gateway::run(listener, tls, Arc::new(FileRoutes(dir))).await
 }
 
+#[cfg(windows)]
+pub use crate::windows::private_dir;
+
+#[cfg(unix)]
 pub fn private_dir(path: &Path) -> Result<()> {
     use std::{
         fs,

@@ -1,5 +1,6 @@
 [package]
 name = "wtbot-runtime"
+default-run = "wtbot-runtime"
 version = "0.6.2"
 edition = "2024"
 publish = false
@@ -11,7 +12,6 @@ base64 = "0.22"
 clap = { version = "4.6", features = ["derive"] }
 futures-util = { version = "0.3.34", features = ["sink"] }
 jpeg-decoder = { version = "0.3.2", default-features = false }
-libc = "0.2"
 qrcode = { version = "0.14.1", default-features = false }
 rcgen = { version = "0.14", default-features = false, features = ["aws_lc_rs", "zeroize"] }
 rusqlite = { version = "0.41", features = ["bundled"] }
@@ -32,3 +32,22 @@ tempfile = "3"
 [profile.release]
 strip = true
 lto = "thin"
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation", "Win32_Graphics_Gdi", "Win32_Security",
+    "Win32_Security_Cryptography", "Win32_Storage_FileSystem",
+    "Win32_System_LibraryLoader", "Win32_System_Threading",
+    "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_HiDpi", "Win32_UI_WindowsAndMessaging", "Win32_UI_Controls",
+] }
+
+[features]
+windows-desktop = []
+
+[[bin]]
+name = "wtbot-desktop"
+path = "windows/main.rs"
+required-features = ["windows-desktop"]

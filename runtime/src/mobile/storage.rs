@@ -1,13 +1,7 @@
 //! Dedicated private SQLite store for one pinned server identity and the
 //! bounded device registry. An existing, unreadable identity fails closed.
 
-use std::{
-    fs,
-    os::unix::fs::{MetadataExt, OpenOptionsExt},
-    path::Path,
-    sync::Arc,
-    time::Duration,
-};
+use std::{fs, path::Path, sync::Arc, time::Duration};
 
 use anyhow::{Result, ensure};
 use rusqlite::{Connection, OpenFlags, params};
@@ -22,28 +16,42 @@ use super::{Device, MAX_DEVICES, hash, valid_name};
 const FILE: &str = "mobile.sqlite";
 
 pub(super) fn open(dir: &Path) -> Result<Connection> {
-    let root = fs::symlink_metadata(dir)?;
-    // SAFETY: geteuid has no arguments or preconditions.
-    let uid = unsafe { libc::geteuid() };
-    ensure!(
-        root.is_dir() && root.uid() == uid && root.mode() & 0o777 == 0o700,
-        "mobile data directory must be private (0700)"
-    );
     let path = dir.join(FILE);
     let fresh = !path.try_exists()?;
-    let meta = fs::OpenOptions::new()
-        .write(true)
-        .read(true)
-        .create_new(fresh)
-        .mode(0o600)
-        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
-        .open(&path)?
-        .metadata()?;
-    ensure!(
-        meta.is_file() && meta.uid() == uid && meta.nlink() == 1 && meta.mode() & 0o777 == 0o600,
-        "mobile database must be a private regular file (0600)"
-    );
-
+    #[cfg(windows)]
+    {
+        crate::windows::private_dir(dir)?;
+        if fresh {
+            fs::File::create_new(&path)?;
+        }
+        crate::windows::check_file(&path)?;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+        let root = fs::symlink_metadata(dir)?;
+        // SAFETY: geteuid has no arguments or preconditions.
+        let uid = unsafe { libc::geteuid() };
+        ensure!(
+            root.is_dir() && root.uid() == uid && root.mode() & 0o777 == 0o700,
+            "mobile data directory must be private (0700)"
+        );
+        let meta = fs::OpenOptions::new()
+            .write(true)
+            .read(true)
+            .create_new(fresh)
+            .mode(0o600)
+            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+            .open(&path)?
+            .metadata()?;
+        ensure!(
+            meta.is_file()
+                && meta.uid() == uid
+                && meta.nlink() == 1
+                && meta.mode() & 0o777 == 0o600,
+            "mobile database must be a private regular file (0600)"
+        );
+    }
     let mut db = Connection::open_with_flags(
         path,
         OpenFlags::SQLITE_OPEN_READ_WRITE

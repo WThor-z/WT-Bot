@@ -1,4 +1,8 @@
 //! Local control socket. Only whitelisted operations are shared with paired devices.
+#[cfg(unix)]
+use std::path::Path;
+#[cfg(unix)]
+use tokio::net::{UnixListener, UnixStream};
 mod bots;
 mod network;
 use anyhow::{Context, Result, bail, ensure};
@@ -6,13 +10,11 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
     collections::HashMap,
-    path::Path,
     sync::{Arc, Mutex},
     time::Duration,
 };
 use tokio::{
     io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt},
-    net::{UnixListener, UnixStream},
     sync::{Notify, Semaphore, watch},
     task::JoinSet,
     time::timeout,
@@ -26,6 +28,7 @@ use wtbot_runtime::mobile::Mobile;
 
 const MAX_COMMAND: usize = 512 * 1024;
 const MAX_REPLY: usize = 8 * 1024 * 1024;
+#[cfg(unix)]
 const MAX_CLIENTS: usize = 24;
 const MAX_WATCHES: usize = 12;
 const MAX_READ_BYTES: usize = 2 * 1024 * 1024;
@@ -48,6 +51,7 @@ fn encoded(data: impl Serialize) -> Result<Vec<u8>> {
     Ok(serde_json::to_vec(&Envelope { data })?)
 }
 const IO_TIMEOUT: Duration = Duration::from_secs(10);
+#[cfg(unix)]
 pub const SOCKET: &str = "runtime.sock";
 
 #[derive(Debug, Serialize, Deserialize, clap::Subcommand)]
@@ -548,8 +552,33 @@ impl Shared {
         write_bytes(conn, &bytes, MAX_REPLY).await
     }
 
-    async fn handle(&self, conn: &mut UnixStream) -> Result<()> {
-        let size = timeout(IO_TIMEOUT, conn.read_u32()).await?? as usize;
+    // Windows has exactly one local controller. EOF means its window process
+    // exited. There is no listening TCP port or globally addressable pipe.
+    #[cfg(windows)]
+    pub async fn listen_parent(self) -> Result<()> {
+        let mut pipe = tokio::io::join(tokio::io::stdin(), tokio::io::stdout());
+        loop {
+            let size = match pipe.read_u32().await {
+                Ok(n) => n as usize,
+                Err(e) if e.kind() == std::io::ErrorKind::UnexpectedEof => return Ok(()),
+                Err(e) => return Err(e.into()),
+            };
+            ensure!(
+                (1..=MAX_COMMAND).contains(&size),
+                "invalid local frame length"
+            );
+            if let Err(e) = self.handle(&mut pipe, size).await {
+                let data = json!({"error": e.to_string()}).to_string();
+                write_bytes(&mut pipe, data.as_bytes(), SMALL_RESPONSE).await?;
+            }
+        }
+    }
+
+    async fn handle(
+        &self,
+        conn: &mut (impl AsyncRead + AsyncWrite + Unpin),
+        size: usize,
+    ) -> Result<()> {
         ensure!(
             (1..=MAX_COMMAND).contains(&size),
             "invalid local frame length"
@@ -588,6 +617,7 @@ impl Shared {
         }
     }
 
+    #[cfg(unix)]
     pub async fn listen(self, socket: UnixListener) -> Result<()> {
         let mut tasks = JoinSet::new();
         loop {
@@ -598,7 +628,8 @@ impl Shared {
                     if tasks.len()>=MAX_CLIENTS {continue}
                     let host=self.clone();
                     tasks.spawn(async move{
-                        if let Err(err)=host.handle(&mut conn).await{
+                        let Ok(Ok(size))=timeout(IO_TIMEOUT, conn.read_u32()).await else{return};
+                        if let Err(err)=host.handle(&mut conn,size as usize).await{
                             let mut error=err.to_string();
                             if error.len()>1024{error="invalid command".into()}
                             let bytes=json!({"error":error}).to_string();
@@ -611,6 +642,7 @@ impl Shared {
     }
 }
 
+#[cfg(unix)]
 async fn read_frame(conn: &mut UnixStream, max: usize) -> Result<Value> {
     let size = conn.read_u32().await? as usize;
     ensure!((1..=max).contains(&size), "invalid local frame length");
@@ -632,6 +664,7 @@ async fn write_bytes(conn: &mut (impl AsyncWrite + Unpin), bytes: &[u8], max: us
     Ok(())
 }
 
+#[cfg(unix)]
 pub async fn request(
     dir: &Path,
     cmd: &Command,

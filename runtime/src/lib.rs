@@ -3,6 +3,8 @@
 pub mod mobile;
 pub mod relay;
 pub mod store;
+#[cfg(windows)]
+pub mod windows;
 pub mod worker;
 
 // Keep the IPC and persistent reply allow-lists identical. Only token counters

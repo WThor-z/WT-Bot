@@ -1,0 +1,61 @@
+#!/usr/bin/env bash
+# Cross-build a self-contained Windows x64 desktop on Linux.
+set -euo pipefail
+root=$(cd "$(dirname "$0")/../../.." && pwd)
+cd "$root/runtime"
+target=x86_64-pc-windows-gnu
+out="$root/dist"
+mkdir -p "$out"
+stage=$(mktemp -d "$out/.windows.XXXXXXXX")
+trap 'rm -r -- "$stage"' EXIT
+name=WT-Bot-Windows-x64
+pkg="$stage/$name"
+app="$pkg/runtime"
+mkdir -p "$app/worker" "$stage/ts"
+cargo build --locked --release --features windows-desktop --target "$target" --bins
+release="${CARGO_TARGET_DIR:-target}/$target/release"
+cp "$release/wtbot-desktop.exe" "$pkg/WT-Bot.exe"
+cp "$release/wtbot-runtime.exe" "$app/"
+# Use a separate npm tree. Never include the developer's profiles or configuration.
+cp -r worker/{package.json,package-lock.json,tsconfig.json,src} "$stage/ts/"
+npm --prefix "$stage/ts" ci --ignore-scripts --no-audit --no-fund
+npm --prefix "$stage/ts" run build
+cp -r "$stage/ts"/{dist,package.json,package-lock.json} "$app/worker/"
+npm --prefix "$app/worker" ci --os=win32 --cpu=x64 --omit=dev --no-bin-links --ignore-scripts --no-audit --no-fund
+version=v26.5.0
+node=node-$version-win-x64
+archive="${WTBOT_NODE_WIN_ZIP:-$stage/$node.zip}"
+if [[ ! -f "$archive" ]]; then
+    curl --fail --location --retry 2 "https://nodejs.org/dist/$version/$node.zip" -o "$archive"
+fi
+echo "d3b2277dbcccfdf24ef6302928f64f484cff1d77a6d3caa3a28f4d20ce9158f6  $archive" | sha256sum -c -
+unzip -p "$archive" "$node/node.exe" > "$app/node.exe"
+unzip -p "$archive" "$node/LICENSE" > "$app/Node-LICENSE.txt"
+cp windows/使用说明.txt "$pkg/"
+if [[ -n "${WTBOT_ANDROID_APK:-}" ]]; then
+    cp "$WTBOT_ANDROID_APK" "$pkg/WT-Bot-Android.apk"
+else
+    (cd "$root/android" && ./gradlew --max-workers=3 -PsideBySide assemblePreview)
+    cp "$root/android/app/build/outputs/apk/preview/app-preview.apk" "$pkg/WT-Bot-Android.apk"
+fi
+# Mark UTF-8 names explicitly for Windows Explorer. Avoid Unix permissions and
+# unneeded TypeScript declaration/source maps when shipping the JS worker.
+python3 - "$stage" "$name" <<'PY'
+from pathlib import Path
+import sys, zipfile
+stage, name = Path(sys.argv[1]), sys.argv[2]
+seen = set()
+with zipfile.ZipFile(stage / (name + ".zip"), "w", zipfile.ZIP_DEFLATED, compresslevel=6) as z:
+    for path in sorted((stage / name).rglob("*")):
+        if path.is_symlink():
+            raise SystemExit(f"unexpected link: {path}")
+        if not path.is_file() or path.name.endswith((".d.ts",".d.cts",".d.mts",".map")):
+            continue
+        entry = path.relative_to(stage).as_posix()
+        if entry.casefold() in seen or any(ch in entry for ch in ':*?"<>|\\'):
+            raise SystemExit(f"invalid Windows path: {entry}")
+        seen.add(entry.casefold())
+        z.write(path, entry)
+PY
+mv "$stage/$name.zip" "$out/"
+(cd "$out" && sha256sum "$name.zip" > "$name.zip.sha256")

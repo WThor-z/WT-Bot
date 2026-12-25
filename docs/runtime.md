@@ -8,7 +8,7 @@
 
 首期支持多个 Bot 各自的持久私聊。一条普通输入只交给当前私聊的 Bot。不同私聊可以同时工作，同一私聊的普通追问按顺序处理。[多人话题](product.md)尚未接入桌面服务。现有 Android 群聊数据与导航保持不变。
 
-[当前桌面服务](../runtime/README.md)已实现 Linux 本机命令行、私聊纯文本收发、模型流式观察、队列、停止、历史、进程回收与中断恢复。Rust 默认只开放用户独占目录下的 Unix socket。配置 `serve --listen` 可通过 [TLS 直连并同步 Android 私聊](runtime/mobile.md)。配置 `serve --relay` 可通过[自托管中继](runtime/relay.md)接入手机。两条路径可以同时开启，共享同一个设备库、权限和并发限额。TypeScript 接入 Pi Durable 1.10.0 和 DeepSeek。也可显式[选择 Pi 配置中的模型](runtime/pi-model.md)。默认自动化测试使用隔离的本地响应。
+[当前桌面服务](../runtime/README.md)已实现 Linux 本机命令行、私聊纯文本收发、模型流式观察、队列、停止、历史、进程回收与中断恢复。Linux 上 Rust 默认只开放用户独占目录下的 Unix socket。[原生 Windows x64 预览版](../runtime/windows/README.md)通过继承的标准输入输出管道与窗口通信。配置 `serve --listen` 可通过 [TLS 直连并同步 Android 私聊](runtime/mobile.md)。配置 `serve --relay` 可通过[自托管中继](runtime/relay.md)接入手机。两条路径可以同时开启，共享同一个设备库、权限和并发限额。TypeScript 接入 Pi Durable 1.10.0 和 DeepSeek。也可显式[选择 Pi 配置中的模型](runtime/pi-model.md)。默认自动化测试使用隔离的本地响应。
 
 下文给出完整的目标架构。[Android 客户端](android.md)可以同步桌面文字私聊，并按需开启[后台连接](runtime/mobile.md#后台连接)。[Linux 桌面窗口](../runtime/desktop/README.md)已支持启动、停止、查看服务状态和生成手机配对码。服务运行时可从系统托盘唤回窗口。模型配置仍从电脑本机读取。文件传输、工具、审批及独立后台执行进程还未接入。
 

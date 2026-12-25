@@ -1,18 +1,25 @@
-//! Linux desktop entry point. The control socket lives inside the locked data directory.
+//! Desktop service. Linux uses a private socket, Windows uses inherited pipes.
 use std::{
-    env, fs,
-    os::unix::fs::{FileTypeExt, OpenOptionsExt, PermissionsExt},
     path::{Path, PathBuf},
     time::Duration,
 };
 
 use anyhow::{Context, Result, ensure};
 use clap::{Parser, Subcommand};
+#[cfg(unix)]
+use std::{
+    env, fs,
+    os::unix::fs::{FileTypeExt, OpenOptionsExt, PermissionsExt},
+};
+use tokio::net::TcpListener;
+#[cfg(unix)]
 use tokio::{
-    net::{TcpListener, UnixListener},
+    net::UnixListener,
     signal::unix::{SignalKind, signal},
 };
-use wtbot_runtime::{relay, relay::private_dir, store, worker};
+#[cfg(unix)]
+use wtbot_runtime::relay;
+use wtbot_runtime::{relay::private_dir, store, worker};
 
 mod client;
 mod db;
@@ -20,7 +27,9 @@ mod db;
 mod desktop;
 mod host;
 
-use client::{Command, SOCKET, Shared};
+use client::Shared;
+#[cfg(unix)]
+use client::{Command, SOCKET};
 use host::Host;
 
 #[derive(Parser)]
@@ -35,6 +44,7 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Action {
+    #[cfg(unix)]
     /// Provision a private relay identity and desktop credential. Never overwrites files.
     RelayInit {
         #[arg(long)]
@@ -49,6 +59,7 @@ enum Action {
         #[arg(long)]
         replace: bool,
     },
+    #[cfg(unix)]
     /// Run the shared WebSocket relay without opening any chat storage.
     Relay {
         #[arg(long)]
@@ -75,14 +86,17 @@ enum Action {
         relay_cert: Option<PathBuf>,
         #[arg(long, default_value = "node")]
         node: PathBuf,
-        #[arg(long, default_value=concat!(env!("CARGO_MANIFEST_DIR"), "/worker/dist/index.js"))]
+        #[cfg_attr(unix, arg(long, default_value=concat!(env!("CARGO_MANIFEST_DIR"), "/worker/dist/index.js")))]
+        #[cfg_attr(windows, arg(long, default_value = "worker/dist/index.js"))]
         worker: PathBuf,
         /// Close idle Pi sessions after this many seconds.
         #[arg(long,default_value_t=300,value_parser=clap::value_parser!(u64).range(1..=86400))]
         idle_seconds: u64,
     },
+    #[cfg(unix)]
     /// Send one message and print its final reply.
     Ask { bot: String, text: String },
+    #[cfg(unix)]
     #[command(flatten)]
     Control(Command),
 }
@@ -97,6 +111,7 @@ async fn serve(
 ) -> Result<()> {
     private_dir(dir)?;
     let dir = dir.canonicalize()?;
+    #[cfg(unix)]
     let lock = fs::OpenOptions::new()
         .read(true)
         .write(true)
@@ -105,8 +120,14 @@ async fn serve(
         .custom_flags(libc::O_NOFOLLOW)
         .mode(0o600)
         .open(dir.join("host.lock"))?;
+    #[cfg(windows)]
+    let lock = wtbot_runtime::windows::exclusive(&dir.join("host.lock"))?;
     lock.try_lock()
         .context("another host or worker owns the data directory")?;
+    // Node's entry point resolver rejects Windows verbatim paths (\\?\C:\...).
+    #[cfg(windows)]
+    let script = std::path::absolute(&worker)?;
+    #[cfg(unix)]
     let script = worker
         .canonicalize()
         .context("build runtime/worker with npm run build or specify --worker")?;
@@ -131,33 +152,44 @@ async fn serve(
         None
     };
     let shared = Shared::new(db.clone(), mobile, addr, relay);
-    let path = dir.join(SOCKET);
-    if let Ok(meta) = fs::symlink_metadata(&path) {
-        ensure!(
-            meta.file_type().is_socket(),
-            "refusing to replace a non-socket"
-        );
-        fs::remove_file(&path)?;
-    }
-    let mut term = signal(SignalKind::terminate())?;
-    let mut interrupt = signal(SignalKind::interrupt())?;
-    let socket = UnixListener::bind(&path)?;
-    fs::set_permissions(&path, fs::Permissions::from_mode(0o600))?;
-    let mut host = Host::new(shared.clone(), node, script, dir, &lock, idle);
+    let mut host = Host::new(shared.clone(), node, script, dir.clone(), &lock, idle);
+    #[cfg(unix)]
+    let result = {
+        let path = dir.join(SOCKET);
+        if let Ok(meta) = fs::symlink_metadata(&path) {
+            ensure!(
+                meta.file_type().is_socket(),
+                "refusing to replace a non-socket"
+            );
+            fs::remove_file(&path)?;
+        }
+        let mut term = signal(SignalKind::terminate())?;
+        let mut interrupt = signal(SignalKind::interrupt())?;
+        let socket = UnixListener::bind(&path)?;
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o600))?;
+        let result = tokio::select! {
+            r=shared.clone().listen_mobile(tcp)=>r,
+            r=shared.listen(socket)=>r,
+            r=host.run()=>r,
+            _=term.recv()=>Ok(()),
+            _=interrupt.recv()=>Ok(()),
+        };
+        let _ = fs::remove_file(path);
+        result
+    };
+    #[cfg(windows)]
     let result = tokio::select! {
         r=shared.clone().listen_mobile(tcp)=>r,
-        r=shared.listen(socket)=>r,
+        r=shared.listen_parent()=>r,
         r=host.run()=>r,
-        _=term.recv()=>Ok(()),
-        _=interrupt.recv()=>Ok(()),
     };
-    let _ = fs::remove_file(path);
     let stopped = host.stop().await;
     db.shutdown().await?;
     stopped?;
     result
 }
 
+#[cfg(unix)]
 async fn ask(dir: &Path, bot: String, text: String) -> Result<()> {
     let send = Command::Send {
         bot,
@@ -195,6 +227,7 @@ async fn ask(dir: &Path, bot: String, text: String) -> Result<()> {
 
 // Keep pre-XDG desktop installations on their existing database. Never
 // copy or merge accounts automatically. Qt resolves the same socket path.
+#[cfg(unix)]
 fn default_dir(home: Option<PathBuf>, xdg: Option<PathBuf>) -> Option<PathBuf> {
     let legacy = home.map(|h| h.join(".local/share/wtbot"));
     let Some(base) = xdg.filter(|d| d.is_absolute()) else {
@@ -211,7 +244,7 @@ fn default_dir(home: Option<PathBuf>, xdg: Option<PathBuf>) -> Option<PathBuf> {
     Some(configured)
 }
 
-#[cfg(test)]
+#[cfg(all(unix, test))]
 #[test]
 fn xdg_selection_keeps_existing_desktop_data() -> Result<()> {
     let root = tempfile::tempdir()?;
@@ -232,23 +265,34 @@ fn xdg_selection_keeps_existing_desktop_data() -> Result<()> {
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> Result<()> {
     let cli = Cli::parse();
-    let dir = cli
-        .data_dir
-        .or_else(|| {
-            default_dir(
-                env::var_os("HOME").map(PathBuf::from),
-                env::var_os("XDG_DATA_HOME").map(PathBuf::from),
-            )
-        })
-        .unwrap_or_default();
-    ensure!(
-        !dir.as_os_str().is_empty()
-            || matches!(&cli.action, Action::Relay { .. } | Action::RelayInit { .. }),
-        "provide --data-dir"
-    );
+    #[cfg(windows)]
+    let dir = match cli.data_dir {
+        Some(dir) => dir,
+        None => wtbot_runtime::windows::data_dir()?,
+    };
+    #[cfg(unix)]
+    let dir = {
+        let dir = cli
+            .data_dir
+            .or_else(|| {
+                default_dir(
+                    env::var_os("HOME").map(PathBuf::from),
+                    env::var_os("XDG_DATA_HOME").map(PathBuf::from),
+                )
+            })
+            .unwrap_or_default();
+        ensure!(
+            !dir.as_os_str().is_empty()
+                || matches!(&cli.action, Action::Relay { .. } | Action::RelayInit { .. }),
+            "provide --data-dir"
+        );
+        dir
+    };
     match cli.action {
         Action::RelayEnroll { replace } => desktop::enroll(&dir, replace).await,
+        #[cfg(unix)]
         Action::RelayInit { dir, host } => relay::initialize(&dir, host),
+        #[cfg(unix)]
         Action::Relay {
             dir,
             bind,
@@ -277,6 +321,7 @@ async fn main() -> Result<()> {
             )
             .await
         }
+        #[cfg(unix)]
         Action::Control(cmd) => {
             client::request(&dir, &cmd, |v| {
                 if let Command::Pair { qr, .. } = &cmd {
@@ -298,6 +343,7 @@ async fn main() -> Result<()> {
             })
             .await
         }
+        #[cfg(unix)]
         Action::Ask { bot, text } => ask(&dir, bot, text).await,
     }
 }

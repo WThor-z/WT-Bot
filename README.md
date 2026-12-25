@@ -16,9 +16,11 @@
 
 ## 桌面启动与手机配对
 
-收到中继邀请码的用户可以在桌面点击[接入中继](docs/runtime/relay.md#收到中继邀请码)，核对地址并完成注册。
+**Windows x64** 用户请完整解压[Windows 预览包](runtime/windows/README.md)，双击 `WT-Bot.exe`，输入中继邀请码和自己的 DeepSeek API Key。电脑连接后为自己的手机生成配对二维码。保持窗口打开，可以最小化。
 
-安装[桌面版](runtime/desktop/README.md)后，从应用菜单打开 **WT-Bot Runtime**。点击「打开安卓安装包目录」取得配套 APK。在电脑上生成配对二维码，手机打开「设置 → 桌面 Runtime → 扫描二维码」。关闭桌面窗口后服务仍可接收消息。展开系统托盘，点击绿色的 WT-Bot 气泡即可重新打开窗口。
+**Linux** 用户收到中继邀请码后可以在桌面点击[接入中继](docs/runtime/relay.md#收到中继邀请码)，核对地址并完成注册。
+
+安装 [Linux 桌面版](runtime/desktop/README.md)后，从应用菜单打开 **WT-Bot Runtime**。点击「打开安卓安装包目录」取得配套 APK。在电脑上生成配对二维码，手机打开「设置 → 桌面 Runtime → 扫描二维码」。关闭桌面窗口后服务仍可接收消息。展开系统托盘，点击绿色的 WT-Bot 气泡即可重新打开窗口。
 
 ## Android 快速开始
 

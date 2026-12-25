@@ -404,15 +404,30 @@ fn launch(node: &Path, script: &Path, data_dir: &Path, lock: &File) -> Result<Ch
     } else {
         node.to_owned()
     });
-    cmd.arg(script.canonicalize()?)
-        .current_dir(data_dir)
+    #[cfg(unix)]
+    cmd.arg(script.canonicalize()?);
+    #[cfg(windows)]
+    cmd.arg(std::path::absolute(script)?);
+    cmd.current_dir(data_dir)
         .env_clear()
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         // Worker diagnostics can contain provider payloads. Retain zero bytes.
         .stderr(Stdio::null())
         .kill_on_drop(true);
+    #[cfg(windows)]
+    cmd.creation_flags(windows_sys::Win32::System::Threading::CREATE_NO_WINDOW);
     for key in [
+        #[cfg(windows)]
+        "SystemRoot",
+        #[cfg(windows)]
+        "TEMP",
+        #[cfg(windows)]
+        "TMP",
+        #[cfg(windows)]
+        "USERPROFILE",
+        #[cfg(windows)]
+        "LOCALAPPDATA",
         "PATH",
         "LANG",
         "LC_ALL",
@@ -435,7 +450,10 @@ fn launch(node: &Path, script: &Path, data_dir: &Path, lock: &File) -> Result<Ch
                 .env("WTBOT_PI_MODELS_FILE", agent.join("models.json"));
         }
     }
+    #[cfg(unix)]
     inherit_lock(&mut cmd, lock)?;
+    #[cfg(windows)]
+    let _inherited = inherit_lock(lock)?;
     cmd.spawn().context("start Node worker")
 }
 
@@ -465,7 +483,23 @@ fn inherit_lock(cmd: &mut Command, lock: &File) -> Result<()> {
     Ok(())
 }
 
-#[cfg(not(unix))]
-fn inherit_lock(_: &mut Command, _: &File) -> Result<()> {
-    bail!("worker lock inheritance is not implemented on this platform")
+#[cfg(windows)]
+fn inherit_lock(lock: &File) -> Result<File> {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Foundation::{HANDLE_FLAG_INHERIT, SetHandleInformation};
+    // Keep the same share-deny handle in Node until it exits, even if the
+    // desktop dies. The duplicate in the host is closed immediately after spawn.
+    let inherited = lock.try_clone()?;
+    // SAFETY: the duplicate is live for the duration of this call.
+    if unsafe {
+        SetHandleInformation(
+            inherited.as_raw_handle(),
+            HANDLE_FLAG_INHERIT,
+            HANDLE_FLAG_INHERIT,
+        )
+    } == 0
+    {
+        return Err(std::io::Error::last_os_error().into());
+    }
+    Ok(inherited)
 }

@@ -4,7 +4,9 @@
 
 当前可以在 Linux 上通过命令行创建 Bot、发送私聊文本、订阅回复、停止指定工作和分页读历史。Rust 常驻服务拥有业务数据和调度权，按需启动一个 Node.js 子进程。TypeScript 用 Pi Durable 为每个 Bot 维护独立的 SQLite 会话。没有任务时，只查历史或列出 Bot 都不会启动 Node.js。
 
-默认只监听用户私有目录内的 Unix socket。需要连接 Android 时，使用 `serve --listen <IP:端口>` 开启 TLS，再由本机终端生成配对码。完整步骤见[设备配对与私聊同步](../docs/runtime/mobile.md)。手机获得额外授权后可以[新建或编辑 Bot](../docs/runtime/bots.md)。跨网可以复用[已有私网](../docs/runtime/remote-access.md)，或配置[自托管 WSS 中继](../docs/runtime/relay.md)。后者在桌面使用 `serve --relay`，可单独启用，也可配合 `--listen` 使用。当前桌面服务尚未接入多人话题、后台任务、附件、工具和审批。
+[原生 Windows x64 预览版](windows/README.md)由 Rust Win32 窗口管理本机服务，随包提供 Windows Node.js 和 Android APK。窗口关闭后服务停止。
+
+以下命令面向 Linux，默认只监听用户私有目录内的 Unix socket。需要连接 Android 时，使用 `serve --listen <IP:端口>` 开启 TLS，再由本机终端生成配对码。完整步骤见[设备配对与私聊同步](../docs/runtime/mobile.md)。手机获得额外授权后可以[新建或编辑 Bot](../docs/runtime/bots.md)。跨网可以复用[已有私网](../docs/runtime/remote-access.md)，或配置[自托管 WSS 中继](../docs/runtime/relay.md)。后者在桌面使用 `serve --relay`，可单独启用，也可配合 `--listen` 使用。当前桌面服务尚未接入多人话题、后台任务、附件、工具和审批。
 
 [桌面窗口与安装包](desktop/README.md)提供可点击的启动入口、服务状态、手机配对和配套 APK。窗口通过本机控制套接字读取 Rust 服务状态，关闭窗口不会结束服务。已从桌面启动时，可以直接运行下方命令行客户端，无需再次启动 `serve`。
 

@@ -40,7 +40,11 @@ pub(crate) fn profile(dir: &Path) -> Result<Option<Arc<Desktop>>> {
 fn store(dir: &Path, name: &str, data: &Profile) -> Result<()> {
     let temp = format!(".enroll-{}", uuid::Uuid::new_v4());
     save(dir, &temp, &Zeroizing::new(serde_json::to_vec(data)?))?;
+    #[cfg(windows)]
+    wtbot_runtime::windows::replace(&dir.join(temp), &dir.join(name))?;
+    #[cfg(unix)]
     fs::rename(dir.join(temp), dir.join(name))?;
+    #[cfg(unix)]
     fs::File::open(dir)?.sync_all()?;
     Ok(())
 }
@@ -51,7 +55,10 @@ pub(crate) async fn enroll(dir: &Path, replace: bool) -> Result<()> {
     ensure!(line.len() <= 8193, "invalid invitation");
     let invite = Invitation::decode(&line).map_err(|_| anyhow::anyhow!("invalid invitation"))?;
     private_dir(dir)?;
+    #[cfg(unix)]
     let lock = fs::File::open(dir)?;
+    #[cfg(windows)]
+    let lock = wtbot_runtime::windows::exclusive(&dir.join("enroll.lock"))?;
     lock.try_lock().context("enrollment busy")?;
     let current = dir.join("relay.json");
     let pending = dir.join("relay.pending");
@@ -91,7 +98,11 @@ pub(crate) async fn enroll(dir: &Path, replace: bool) -> Result<()> {
         })
         .await?;
     drop(response);
+    #[cfg(windows)]
+    wtbot_runtime::windows::replace(&pending, &current)?;
+    #[cfg(unix)]
     fs::rename(&pending, &current)?;
+    #[cfg(unix)]
     lock.sync_all()?;
     println!("Enrolled. Restart the desktop service to apply.");
     Ok(())
