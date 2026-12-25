@@ -1,3 +1,4 @@
+import { openAIBase, openAIBearer } from "./pi-openai.js"
 import { createHash } from "node:crypto"
 import { spawnSync } from "node:child_process"
 import { lstatSync, readFileSync } from "node:fs"
@@ -46,6 +47,7 @@ export type Service = {
   api: Api
   baseUrl: string
   apiKey: string
+  auth?: "pi-openai"
   headers: Record<string, string>
   timeoutMs: number
   models: Definition[]
@@ -220,19 +222,19 @@ function definition(api: Api, m: Definition) {
   }
 }
 
-export function serviceId(s: Pick<Service, "name" | "baseUrl" | "api">) {
+export function serviceId(s: Pick<Service, "name" | "baseUrl" | "api" | "auth">) {
   return (
     "wt:" +
     s.name +
     "·" +
     createHash("sha256")
-      .update(JSON.stringify([s.api, s.baseUrl]))
+      .update(JSON.stringify(s.auth ? [s.api, s.baseUrl, s.auth] : [s.api, s.baseUrl]))
       .digest("hex")
       .slice(0, 12)
   )
 }
 export function validateService(s: Service) {
-  fields(s, ["name", "id", "api", "baseUrl", "headers", "apiKey", "timeoutMs", "models"])
+  fields(s, ["name", "id", "auth", "api", "baseUrl", "headers", "apiKey", "timeoutMs", "models"])
   check(
     label(s.name, 96) && Object.hasOwn(adapters, s.api) && s.id === serviceId(s),
     "请核对服务名称和协议。",
@@ -252,10 +254,22 @@ export function validateService(s: Service) {
       !/\/(chat\/completions|responses|messages|models)\/?$/.test(url.pathname),
     "请填写 HTTPS Base URL，去掉接口后缀、认证信息和查询参数。",
   )
-  check(
-    typeof s.apiKey === "string" && /^[!-~]{1,8192}$/.test(s.apiKey) && !s.apiKey.startsWith("!"),
-    "请填写密钥，不支持命令。",
-  )
+  if (s.auth !== undefined) {
+    check(
+      s.auth === "pi-openai" &&
+        s.api === "openai-responses" &&
+        s.baseUrl === openAIBase &&
+        s.apiKey === "" &&
+        s.headers &&
+        Object.keys(s.headers).length === 0,
+      "Pi 登录只能用于 OpenAI 官方 Responses 接口，不能填写密钥或附加请求头。",
+    )
+  } else {
+    check(
+      typeof s.apiKey === "string" && /^[!-~]{1,8192}$/.test(s.apiKey) && !s.apiKey.startsWith("!"),
+      "请填写密钥，不支持命令。",
+    )
+  }
   check(integer(s.timeoutMs, 600000), "超时时间必须在 1 到 600000 毫秒之间。")
   check(
     s.headers &&
@@ -370,8 +384,8 @@ export function buildProvider({ s, m, bot }: ReturnType<typeof resolveModel>): P
     auth: {
       apiKey: {
         name: "WT-Bot",
-        async resolve() {
-          return { auth: { apiKey: s.apiKey } }
+        async resolve({ signal }) {
+          return { auth: { apiKey: s.auth === "pi-openai" ? await openAIBearer(signal) : s.apiKey } }
         },
       },
     },
@@ -404,7 +418,11 @@ export function buildProvider({ s, m, bot }: ReturnType<typeof resolveModel>): P
         ...bot?.samplingParams,
       }
       const { temperature, ...samplingParams } = params
-      return provider.streamSimple(model, context, {
+      // pi-ai detects ChatGPT sign-in by the canonical provider and URL.
+      // Keep the distinct WT id for catalog selection and model bindings.
+      const oauth = s.auth === "pi-openai"
+      const request = oauth ? { ...model, provider: "openai", baseUrl: openAIBase } : model
+      return provider.streamSimple(request, context, {
         ...options,
         headers: { ...s.headers, ...options?.headers },
         timeoutMs: s.timeoutMs,
@@ -412,9 +430,12 @@ export function buildProvider({ s, m, bot }: ReturnType<typeof resolveModel>): P
         cacheRetention: m.cacheRetention ?? options?.cacheRetention,
         thinkingBudgets: m.thinkingBudgets,
         maxTokens: Math.min(maxTokens, options?.maxTokens ?? maxTokens),
-        temperature,
-        samplingParams,
-        fetch: (url, init) => globalThis.fetch(url, { ...init, redirect: "error" }),
+        temperature: oauth ? undefined : temperature,
+        samplingParams: oauth ? undefined : samplingParams,
+        fetch: (url, init) => {
+          if (oauth && String(url) !== openAIBase + "/responses") throw new Fault("unauthorized")
+          return globalThis.fetch(url, { ...init, redirect: "error" })
+        },
       })
     },
   }

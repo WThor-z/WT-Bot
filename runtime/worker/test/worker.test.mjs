@@ -483,3 +483,34 @@ test("a rejected conflicting settlement allows the host to isolate the session",
   await host.rpc("ping", null, null)
   await host.shutdown()
 })
+
+test("Pi handles OpenAI login for generation without copying tokens to the conversation", { skip: process.platform === "win32" }, async t => {
+  const root = directory(t)
+  const { serviceId } = await import("../dist/library.js")
+  writeFileSync(join(root, "pi"), `#!/bin/sh
+[ "$*" = "auth print-bearer-token --provider openai" ] || exit 3
+[ -z "$DEEPSEEK_API_KEY" ] || exit 4
+echo fake-oauth-token
+`, { mode: 0o700 })
+  const provider = {
+    name: "Example", auth: "pi-openai", api: "openai-responses", baseUrl: "https://api.openai.com/v1",
+    apiKey: "", headers: {}, timeoutMs: 5000,
+    models: [{ id: "example", name: "Example", input: ["text"], contextWindow: 131072, maxTokens: 16384,
+      enabled: true, reasoning: true, thinkingLevelMap: { high: "high" } }],
+  }
+  provider.id = serviceId(provider)
+  const selected = { ...config, provider: provider.id, modelId: "example", credentialRef: "MODEL_LIBRARY", thinking: "high" }
+  writeFileSync(join(root, "model-library.bin"), JSON.stringify({ revision: "", providers: [provider] }), { mode: 0o600 })
+  const host = await new Host(t, root, { HOME: root, PATH: root, DEEPSEEK_API_KEY: "not-selected" },
+    ["--import", new URL("./openai-transport.mjs", import.meta.url).href]).start()
+  await host.rpc("open", { config: selected, conversationId: null })
+  await host.rpc("submit", { ...submit("oauth"), config: selected })
+  host.reply(await host.fromWorker("permit"), { granted: true, permitId: "slot" })
+  host.reply(await host.fromWorker("release"))
+  const result = await host.fromWorker("settled")
+  assert.deepEqual(result.body.output, { kind: "inline", text: "hello" })
+  host.reply(result)
+  await host.finish()
+  await host.shutdown()
+  assert.equal(readFileSync(join(root, "sessions", "s1", "pi.sqlite")).includes("fake-oauth-token"), false)
+})

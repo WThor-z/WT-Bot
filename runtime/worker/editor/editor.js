@@ -195,7 +195,7 @@ function tree() {
           btn("设置", "service:" + j, "ghost") +
           "</div>" +
           entries +
-          btn("＋ 添加模型", "batch:" + j, "ghost")
+          btn("＋ 添加模型", s.auth ? "openai" : "batch:" + j, "ghost")
         )
       })
       .join("") || note(query ? "没有匹配项" : "暂未添加服务")
@@ -220,7 +220,7 @@ function home() {
   else {
     index = Math.min(Math.max(0, index), lib.providers.length - 1)
     go(
-      service().models.length ? "model" : "batch",
+      service().models.length ? "model" : service().auth ? "service" : "batch",
       index,
       Math.max(0, Math.min(mi, service().models.length - 1)),
     )
@@ -228,6 +228,14 @@ function home() {
 }
 function editor() {
   const add = index < 0
+  if (draft.auth === "pi-openai")
+    return (
+      h(draft.name, "使用 Pi 当前登录的 OpenAI 账号，登录和续期由 Pi 管理。") +
+      grid(field("baseUrl", "OpenAI Responses", "url", "", true) + num("timeoutMs", "请求超时 · 毫秒")) +
+      note("切换 Pi 账号会影响后续请求。删除这里的服务不会退出 Pi。") +
+      btn("继续导入模型", "openai") +
+      footer("保存设置", btn("删除服务", "remove"))
+    )
   return (
     h(
       add ? "添加模型服务" : draft.name,
@@ -265,6 +273,36 @@ function editor() {
     note("Windows 使用当前账户加密保存，Linux 使用仅本人可读写的明文文件。只添加可信服务。") +
     "</div>" +
     footer(add ? "保存并添加模型" : "保存设置", add ? "" : btn("删除服务", "remove"))
+  )
+}
+let openAI
+function openAIChoices() {
+  const existing = new Set(lib.providers.find((p) => p.id === openAI.id)?.models.map((m) => m.id))
+  return (
+    h("导入 OpenAI", "使用 Pi 当前登录的 OpenAI 账号。只读取本机模型目录，账号权限以实际调用为准。") +
+    '<div class="box">' +
+    note("勾选并保存后，手机可以选择这些模型。已有模型和 Bot 设置保持不变。WT-Bot 不保存登录令牌。") +
+    "</div>" +
+    '<input type="search" id="filter" aria-label="筛选 OpenAI 模型" placeholder="输入模型名称或 ID">' +
+    '<div class="flex space">' +
+    btn("全选筛选结果", "all", "ghost") +
+    btn("清空选择", "none", "ghost") +
+    '<span class="sub" id="count">已选 0 项</span></div><div class="list" id="found">' +
+    openAI.models
+      .map(
+        (m) =>
+          '<label class="check"><input data-add="' +
+          esc(m.id) +
+          '" type="checkbox" ' +
+          (existing.has(m.id) ? "disabled" : "") +
+          ">" +
+          esc(m.id) +
+          (existing.has(m.id) ? " · 已有" : " · " + m.contextWindow.toLocaleString() + " 上下文") +
+          "</label>",
+      )
+      .join("") +
+    "</div>" +
+    footer("导入并在手机启用")
   )
 }
 function batch() {
@@ -325,8 +363,10 @@ function panel() {
           field("id", "模型 ID", "text", "", true) +
           num("contextWindow", "上下文窗口 · tokens") +
           num("maxTokens", "模型最大输出 · tokens") +
-          num("output", "默认回复上限 · tokens", "使用最大输出") +
-          select("cacheRetention", "缓存保留", ["none", "short", "long"], "默认"),
+          (service().auth
+            ? ""
+            : num("output", "默认回复上限 · tokens", "使用最大输出") +
+              select("cacheRetention", "缓存保留", ["none", "short", "long"], "默认")),
       ) +
       '<div class="flex">' +
       check("reasoning", "支持推理") +
@@ -349,6 +389,7 @@ function panel() {
           "</details>"
         : note("关闭后，手机只显示默认选项。"))
     )
+  if (tab === 2 && service().auth) return note("Pi 的 OpenAI 登录使用模型默认采样参数。")
   if (tab === 2)
     return (
       "<h3>默认采样</h3>" +
@@ -367,6 +408,7 @@ function panel() {
             .join("")
         : "")
     )
+  if (tab === 3 && service().auth) return note("使用 OpenAI 官方 Responses 接口与 Pi 登录的默认兼容设置。")
   if (tab === 3) {
     const extra =
       api === "openai-completions"
@@ -434,12 +476,12 @@ function panel() {
             '<div class="box">' +
             split("<h3>" + esc(o.botId) + "</h3>", btn("移除覆盖", "drop:" + j, "ghost")) +
             grid(
-              num("overrides." + j + ".output", "回复上限", "继承") +
+              (service().auth ? "" : num("overrides." + j + ".output", "回复上限", "继承")) +
                 (m.reasoning
                   ? select("overrides." + j + ".thinking", "默认推理", enabledLevels(), "继承")
                   : ""),
             ) +
-            sampling("overrides." + j + ".samplingParams") +
+            (service().auth ? "" : sampling("overrides." + j + ".samplingParams")) +
             "</div>",
         )
         .join("") +
@@ -475,12 +517,13 @@ function effective() {
   $("#effective").textContent =
     "上下文 " +
     ctx.toLocaleString("en-US") +
-    "　输出上限 " +
-    cap.toLocaleString("en-US") +
-    "　温度 " +
-    (temp ?? "默认") +
+    (service().auth ? "" : "　输出上限 " + cap.toLocaleString("en-US") + "　温度 " + (temp ?? "默认")) +
     "　推理 " +
     effort
+  if (service().auth) {
+    $("#limits").textContent = "Pi 的 OpenAI 登录不发送温度、缓存保留或回复上限。输出长度由服务决定。"
+    return
+  }
   $("#limits").textContent =
     (ctx < m.contextWindow || m.maxTokens > 16384 ? "Runtime 最多使用 131,072 上下文和 16,384 输出。" : "") +
     "实际输出还受本次输入长度影响。"
@@ -498,6 +541,7 @@ function render() {
       "</div>"
   if (mode === "service") main.innerHTML = editor()
   if (mode === "batch") main.innerHTML = batch()
+  if (mode === "openai") main.innerHTML = openAIChoices()
   if (mode === "import")
     main.innerHTML =
       h("导入 Pi models.json", "仅添加新服务，不会覆盖已有配置。") +
@@ -627,6 +671,14 @@ document.addEventListener("input", (e) => {
   const t = e.target
   if (t.id === "search") return tree()
   if (t.id === "preview") return effective()
+  if (t.id === "filter") {
+    const term = t.value.trim().toLowerCase()
+    for (const el of document.querySelectorAll("[data-add]")) {
+      const m = openAI.models.find((model) => model.id === el.dataset.add)
+      el.parentElement.hidden = !(m.id + " " + m.name).toLowerCase().includes(term)
+    }
+    return
+  }
   if (!main.contains(t) || busy) return
   changed = true
   msg()
@@ -717,6 +769,13 @@ async function action(cmd) {
     if (a === "cancel") return home()
     return go(a, j === undefined ? index : Number(j), Number(k) || 0)
   }
+  if (a === "openai") {
+    if (!discard()) return
+    imports = []
+    msg("正在检查 Pi 登录状态并读取本机目录…")
+    openAI = await request("pi-openai")
+    return go("openai")
+  }
   if (a === "preset") {
     const [name, baseUrl, api] = [
       ["DeepSeek", "https://api.deepseek.com", "openai-completions"],
@@ -744,7 +803,10 @@ async function action(cmd) {
     return
   }
   if (a === "all" || a === "none") {
-    for (const el of document.querySelectorAll("[data-add]:enabled")) el.checked = a === "all"
+    for (const el of document.querySelectorAll("[data-add]:enabled")) {
+      if (a === "none" || !el.parentElement.hidden) el.checked = a === "all"
+    }
+    changed = true
     count()
     return
   }
@@ -769,13 +831,21 @@ async function action(cmd) {
     if (mode === "model") next[index].models.splice(mi, 1)
     else next.splice(index, 1)
   } else if (mode === "service") {
-    const header = $("#headers").value.trim()
+    const header = $("#headers")?.value.trim()
     if (header) draft.headers = parse(header)
     draft.baseUrl = (draft.baseUrl ?? "").trim().replace(/\/+$/, "")
     if (index < 0) {
       newIndex = next.push(draft) - 1
       after = "batch"
     } else next[index] = draft
+  } else if (mode === "openai") {
+    const ids = new Set([...document.querySelectorAll("[data-add]:checked")].map((t) => t.dataset.add))
+    if (!ids.size) fail("请先勾选要导入的模型。")
+    newIndex = next.findIndex((p) => p.id === openAI.id)
+    if (newIndex < 0) newIndex = next.push({ ...openAI, models: [] }) - 1
+    const models = next[newIndex].models
+    newMi = models.length
+    models.push(...openAI.models.filter((m) => ids.has(m.id)))
   } else if (mode === "batch") {
     const ids = [...document.querySelectorAll("[data-add]:checked")].map((t) => t.dataset.add)
     if (!ids.length) fail("请至少选择一个模型。")

@@ -390,3 +390,4 @@ body {
     border-bottom: 1px solid var(--line);
   }
 }
+#wt-modelstudio .list .check[hidden] { display: none; }

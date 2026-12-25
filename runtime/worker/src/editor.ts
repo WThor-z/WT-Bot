@@ -1,5 +1,6 @@
 // A short-lived loopback editor, separate from the chat daemon. No secrets in
 // query strings, files under the web root, or replies to the browser.
+import { openAIBase, openAICatalog } from "./pi-openai.js"
 import { createServer } from "node:http"
 import { randomBytes } from "node:crypto"
 import { readFileSync, realpathSync } from "node:fs"
@@ -42,6 +43,7 @@ function merge(data: Service & { hasHeaders?: boolean }, old: Library): Service 
   return service
 }
 export async function discover(p: Service) {
+  if (p.auth) throw new Invalid("请通过「导入 OpenAI」读取 Pi 的本地目录。")
   const anthropic = p.api === "anthropic-messages"
   const headers = new Headers(p.headers)
   if (anthropic) {
@@ -133,6 +135,30 @@ export async function startEditor(exe: string, dir = "") {
       }
       const old: Library = store(exe, dir, "read")
       validate(old)
+      if (route === "/pi-openai") {
+        let models
+        try {
+          models = await openAICatalog()
+        } catch {
+          throw new Invalid("请确认本机已安装支持 pi auth 的 Pi，并运行 pi auth login openai 登录后重试。")
+        }
+        if (!models.length) throw new Invalid("Pi 目录里没有可用的 OpenAI 聊天模型。")
+        const provider = merge(
+          {
+            name: "OpenAI · Pi",
+            id: "",
+            api: "openai-responses",
+            auth: "pi-openai",
+            baseUrl: openAIBase,
+            apiKey: "",
+            headers: {},
+            timeoutMs: 120000,
+            models,
+          },
+          old,
+        )
+        return end(200, publicView({ revision: old.revision, providers: [provider] }).providers[0])
+      }
       if (route === "/list") return end(200, { ids: await discover(merge(payload, old)) })
       if (route === "/load") return end(200, { ...publicView(old), bots: store(exe, dir, "bots") })
       if (route !== "/save" && route !== "/check") return end(404, null)
