@@ -10,6 +10,8 @@
 
 ## 构建和启动
 
+只部署共享中继时，在仓库根目录执行 `runtime/deploy/bundle-relay` 即可，无需安装 Node.js。服务器安装和密钥分发见[共享中继部署](../docs/runtime/relay.md)。
+
 使用带 C 编译器的 Linux 开发环境。本机验证版本为 Rust 1.100.0、Node.js 26.5.0 和 npm 11.17.0。Cargo 编译内置的 SQLite，TypeScript 依赖锁定在 [package-lock.json](worker/package-lock.json)。从仓库根目录执行以下命令。
 
 ```sh
@@ -39,7 +41,10 @@ bot=./target/release/wtbot-runtime
 | 命令 | 行为 |
 | --- | --- |
 | `relay-init --dir DIR --host HOST` | 在中继服务器生成独立的证书和桌面注册密钥，要求使用新的私有目录 |
-| `relay --dir DIR --bind IP:PORT` | 单独运行个人中继。可选的 `--behind-proxy` 只支持回环监听 |
+| `relay --dir DIR --bind IP:PORT` | 单独运行[共享中继](../docs/runtime/relay.md)，无需 Node 或模型凭据。可选的 `--behind-proxy` 只支持回环监听 |
+| `relay-add --dir DIR NAME` | 在服务器为一台新电脑签发独立密钥，拒绝覆盖 |
+| `relay-list --dir DIR` | 仅列出本地登记名称及文件有效性，不显示密钥或在线状态 |
+| `relay-revoke --dir DIR NAME` | 删除指定注册密钥，运行中的中继下次刷新时断开这一台的通道 |
 | `serve --relay URL --relay-key-file FILE [--relay-cert DER]` | 电脑向中继发起 WSS 连接。使用自签证书时指定 `relay.der`，可与直连共用。用 `status` 检查 `relay.state` |
 | `pair [--host HOST] [--relay] [--qr] [--manage-bots]` | 至少选择一条已启用的路径。可同时写入直连地址和备用中继，可选终端二维码与管理授权 |
 | `devices`、`revoke DEVICE_ID` | 查看配对设备、撤销指定设备权限 |
@@ -93,4 +98,5 @@ node worker/test/memory.ts 60 4 2 > /tmp/wtbot-memory.jsonl
 | 会话复用、派发、停止、恢复和配额 | [host.rs](src/host.rs)、[dispatch.rs](src/host/dispatch.rs)、[callbacks.rs](src/host/callbacks.rs) |
 | 子进程启动、协议校验和限流 | [worker.rs](src/worker.rs)、[protocol.rs](src/worker/protocol.rs)、[queue.rs](src/worker/queue.rs) |
 | Pi 会话、模型与双向通信 | [session.ts](worker/src/session.ts)、[models.ts](worker/src/models.ts)、[pipe.ts](worker/src/pipe.ts) |
+| 共享中继 | 先构建发布版与 Worker，在 `runtime/` 运行 [`node worker/test/shared-relay.ts`](worker/test/shared-relay.ts) 检查两台桌面与两个模拟手机的隔离、重连和撤权 |
 | 故障恢复与资源回归 | [主机集成测试](tests/host.rs)、[执行进程测试](worker/test/worker.test.mjs)、[内存采样](worker/test/memory.ts) |

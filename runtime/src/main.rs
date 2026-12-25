@@ -42,7 +42,24 @@ enum Action {
         #[arg(long)]
         host: String,
     },
-    /// Run a personal WebSocket relay without opening any chat storage.
+    /// Issue a unique registration key for a new desktop without printing the secret.
+    RelayAdd {
+        #[arg(long)]
+        dir: PathBuf,
+        name: String,
+    },
+    /// List provisioned desktop names, never their keys or routes.
+    RelayList {
+        #[arg(long)]
+        dir: PathBuf,
+    },
+    /// Delete one registration key and disconnect its relay channels on reload.
+    RelayRevoke {
+        #[arg(long)]
+        dir: PathBuf,
+        name: String,
+    },
+    /// Run the shared WebSocket relay without opening any chat storage.
     Relay {
         #[arg(long)]
         dir: PathBuf,
@@ -60,7 +77,7 @@ enum Action {
         /// Outbound relay endpoint (wss://host:port/path). Works without --listen.
         #[arg(long, requires = "relay_key_file")]
         relay: Option<String>,
-        /// Private desktop.key from relay-init.
+        /// Private desktop key from relay-init or relay-add.
         #[arg(long, requires = "relay")]
         relay_key_file: Option<PathBuf>,
         /// Pin the self-hosted relay.der. Omit for a publicly trusted WSS endpoint.
@@ -250,10 +267,20 @@ async fn main() -> Result<()> {
         .unwrap_or_default();
     ensure!(
         !dir.as_os_str().is_empty()
-            || matches!(&cli.action, Action::Relay { .. } | Action::RelayInit { .. }),
+            || matches!(
+                &cli.action,
+                Action::Relay { .. }
+                    | Action::RelayInit { .. }
+                    | Action::RelayAdd { .. }
+                    | Action::RelayList { .. }
+                    | Action::RelayRevoke { .. }
+            ),
         "provide --data-dir"
     );
     match cli.action {
+        Action::RelayAdd { dir, name } => relay::keys::add(&dir, &name),
+        Action::RelayList { dir } => relay::keys::list(&dir),
+        Action::RelayRevoke { dir, name } => relay::keys::revoke(&dir, &name),
         Action::RelayInit { dir, host } => relay::initialize(&dir, host),
         Action::Relay {
             dir,

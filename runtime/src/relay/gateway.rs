@@ -1,15 +1,20 @@
 //! The phone holds its original socket while the desktop redeems a single-use
 //! ticket on a new outbound WSS. Nothing is stored once the two streams close.
 use super::*;
-use std::{collections::HashMap, net::IpAddr, sync::Mutex, time::Instant};
-use subtle::ConstantTimeEq;
+use std::{
+    collections::{HashMap, HashSet},
+    net::IpAddr,
+    sync::Mutex,
+    time::Instant,
+};
 use tokio::{
-    sync::{mpsc, oneshot},
+    sync::{Semaphore, mpsc, oneshot, watch},
     task::JoinSet,
 };
 
 const PENDING: usize = 16;
-const MAX_SOCKETS: usize = 64;
+const MAX_SOCKETS: usize = 512;
+const RELOAD: Duration = Duration::from_secs(1);
 const PER_IP: usize = 48;
 
 // Hold the accepting task's IP and socket slot for the full lifetime of a
@@ -20,9 +25,81 @@ struct Registry {
     pending: HashMap<String, oneshot::Sender<Reply>>,
 }
 struct Gateway {
-    key: Zeroizing<String>,
-    route: String,
     state: Mutex<Registry>,
+    phones: Semaphore,
+    registrations: Semaphore,
+}
+
+// Dropping the sole sender stops every operation, including already joined
+// streams. Re-adding a name creates a new credential and independent state.
+type Entry = (Arc<Gateway>, watch::Sender<()>);
+#[derive(Default)]
+struct Directory(Mutex<HashMap<String, Entry>>);
+
+impl Directory {
+    fn update(&self, routes: HashSet<String>) {
+        let mut entries = self.0.lock().unwrap();
+        entries.retain(|route, _| routes.contains(route));
+        for route in routes {
+            entries.entry(route).or_insert_with(|| {
+                (
+                    Arc::new(Gateway {
+                        state: Mutex::new(Registry {
+                            desktop: None,
+                            pending: HashMap::new(),
+                        }),
+                        phones: Semaphore::new(PENDING),
+                        registrations: Semaphore::new(2),
+                    }),
+                    watch::channel(()).0,
+                )
+            });
+        }
+    }
+
+    async fn dispatch(&self, mut ws: Socket, hello: Frame) -> Result<()> {
+        let route = match &hello {
+            Frame::Register { key } | Frame::Join { key, .. } => proof(key),
+            Frame::Connect { route, .. } => route.clone(),
+            _ => String::new(),
+        };
+        let entry = self
+            .0
+            .lock()
+            .unwrap()
+            .get(&route)
+            .map(|(hub, tx)| (hub.clone(), tx.subscribe()));
+        let Some((hub, mut revoked)) = entry else {
+            return control(
+                &mut ws,
+                Frame::Error {
+                    code: "denied".into(),
+                },
+            )
+            .await;
+        };
+        tokio::select! {
+            biased;
+            _ = revoked.changed() => Ok(()),
+            result = hub.dispatch(ws, hello) => result,
+        }
+    }
+
+    async fn reload(&self, dir: PathBuf) -> Result<()> {
+        let mut failed = false;
+        loop {
+            tokio::time::sleep(RELOAD).await;
+            let path = dir.clone();
+            let keys = tokio::task::spawn_blocking(move || keys::routes(&path)).await?;
+            if keys.is_err() && !failed {
+                eprintln!(
+                    "Failed to reload desktop registrations. Disabling routes until recovery."
+                );
+            }
+            failed = keys.is_err();
+            self.update(keys.unwrap_or_default());
+        }
+    }
 }
 
 // Fixed-capacity admission table. Idle entries expire and active counts fall
@@ -36,7 +113,7 @@ struct Source {
 }
 
 impl Admission {
-    fn admit(&mut self, ip: IpAddr) -> bool {
+    fn admit(&mut self, ip: IpAddr, proxy: bool) -> bool {
         if !self.0.contains_key(&ip) && self.0.len() >= 1024 {
             self.0
                 .retain(|_, v| v.active > 0 || v.start.elapsed() < HANDSHAKE);
@@ -53,7 +130,13 @@ impl Admission {
             src.attempts = 0;
             src.start = Instant::now();
         }
-        if src.active >= PER_IP || src.attempts >= 256 {
+        // In loopback proxy mode the proxy owns per-source admission.
+        let (sockets, attempts) = if proxy {
+            (MAX_SOCKETS, 4096)
+        } else {
+            (PER_IP, 256)
+        };
+        if src.active >= sockets || src.attempts >= attempts {
             return false;
         }
         src.active += 1;
@@ -65,21 +148,19 @@ impl Admission {
 pub(super) async fn run(
     listener: TcpListener,
     tls: Option<TlsAcceptor>,
-    key: Zeroizing<String>,
+    dir: PathBuf,
+    routes: HashSet<String>,
 ) -> Result<()> {
-    let hub = Arc::new(Gateway {
-        route: proof(&key),
-        key,
-        state: Mutex::new(Registry {
-            desktop: None,
-            pending: HashMap::new(),
-        }),
-    });
+    let hub = Arc::new(Directory::default());
+    hub.update(routes);
+    let reload = hub.reload(dir);
+    tokio::pin!(reload);
     let mut tasks = JoinSet::<IpAddr>::new();
     let mut admission = Admission::default();
     loop {
         tokio::select! {
             biased;
+            result=&mut reload=>return result,
             Some(done)=tasks.join_next(),if !tasks.is_empty()=>{
                 let ip=done?;
                 if let Some(src)=admission.0.get_mut(&ip){src.active-=1;}
@@ -87,7 +168,7 @@ pub(super) async fn run(
             incoming=listener.accept()=>{
                 let Ok((tcp,addr))=incoming else {tokio::time::sleep(Duration::from_millis(200)).await;continue};
                 let ip=addr.ip();
-                if tasks.len()>=MAX_SOCKETS || !admission.admit(ip){continue}
+                if tasks.len()>=MAX_SOCKETS || !admission.admit(ip,tls.is_none()){continue}
                 let (hub,tls)=(hub.clone(),tls.clone());
                 tasks.spawn(async move{
                     let _=tcp.set_nodelay(true);
@@ -113,14 +194,13 @@ async fn handshake(tcp: TcpStream, tls: Option<TlsAcceptor>) -> Result<(Socket, 
 }
 
 impl Gateway {
-    fn valid(&self, key: &str) -> bool {
-        bool::from(self.key.as_bytes().ct_eq(key.as_bytes()))
-    }
-
     async fn dispatch(&self, mut ws: Socket, hello: Frame) -> Result<()> {
         match hello {
-            Frame::Register { key } if self.valid(&key) => self.register(ws).await,
-            Frame::Join { key, ticket } if self.valid(&key) => {
+            Frame::Register { .. } => {
+                let _slot = self.registrations.try_acquire()?;
+                self.register(ws).await
+            }
+            Frame::Join { ticket, .. } => {
                 let tx = self
                     .state
                     .lock()
@@ -135,7 +215,16 @@ impl Gateway {
                 }
                 Ok(())
             }
-            Frame::Connect { route, access } if route == self.route && access.len() == 43 => {
+            Frame::Connect { access, .. } if access.len() == 43 => {
+                let Ok(_slot) = self.phones.try_acquire() else {
+                    return control(
+                        &mut ws,
+                        Frame::Error {
+                            code: "busy".into(),
+                        },
+                    )
+                    .await;
+                };
                 let (mut host, _lease) = match self.connect(&mut ws, proof(&access)).await {
                     Ok(host) => host,
                     Err(code) => return control(&mut ws, Frame::Error { code: code.into() }).await,

@@ -1,5 +1,5 @@
-//! One personal relay, one authenticated desktop and independent, bounded byte
-//! streams for its phones. The relay has no dependency on the host's databases.
+//! Shared relay with independent registration, tickets and bounded streams
+//! per desktop. The relay has no dependency on the host's databases.
 use anyhow::{Context, Result, bail, ensure};
 use aws_lc_rs::digest::{SHA256, digest};
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
@@ -34,6 +34,7 @@ use zeroize::Zeroizing;
 
 mod desktop;
 mod gateway;
+pub(crate) mod keys;
 pub(crate) use desktop::Desktop;
 
 const HANDSHAKE: Duration = Duration::from_secs(10);
@@ -174,7 +175,7 @@ fn acceptor(dir: &Path) -> Result<TlsAcceptor> {
 
 pub(crate) async fn serve(dir: PathBuf, bind: SocketAddr, behind_proxy: bool) -> Result<()> {
     crate::private_dir(&dir)?;
-    let key = desktop_key(&dir.join("desktop.key"))?;
+    let routes = keys::routes(&dir)?;
     let tls = if behind_proxy {
         ensure!(
             bind.ip().is_loopback(),
@@ -186,5 +187,5 @@ pub(crate) async fn serve(dir: PathBuf, bind: SocketAddr, behind_proxy: bool) ->
     };
     let listener = TcpListener::bind(bind).await?;
     println!("relay listening on {}", listener.local_addr()?);
-    gateway::run(listener, tls, key).await
+    gateway::run(listener, tls, dir, routes).await
 }

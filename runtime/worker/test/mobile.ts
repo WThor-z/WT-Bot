@@ -44,7 +44,7 @@ async function waitForHost(online: boolean) {
 async function startHost(listen: boolean) {
   const args = ["--data-dir", root, "serve", "--worker", worker, "--idle-seconds", "4"]
   if (listen) args.push("--listen", "127.0.0.1:0")
-  if (remote) args.push(...gateway.args)
+  if (remote) args.push(...gateway.desktopArgs("desktops/mobile.key"))
   host = spawn(binary, args, { env, stdio: ["ignore", "ignore", "inherit"] })
   const status = await waitForHost(true)
   assert.equal(Boolean(status.listen), listen)
@@ -177,6 +177,7 @@ async function idleSample() {
 try {
   if (remote) {
     await gateway.start()
+    await exec(binary, ["relay-add", "--dir", gateway.dir, "mobile"], { env })
     const tcp = "tcp:" + gateway.port
     await exec("adb", ["-s", device!, "reverse", "--no-rebind", tcp, tcp])
     forwarded = tcp

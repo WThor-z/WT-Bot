@@ -2,18 +2,15 @@
 // Usage: node worker/test/soak.ts <duration seconds> [interval seconds] [idle timeout seconds] [--relay]
 import assert from "node:assert/strict"
 import { execFile, spawn, type ChildProcess } from "node:child_process"
-import { randomUUID, X509Certificate } from "node:crypto"
+import { randomUUID } from "node:crypto"
 import { once } from "node:events"
 import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { DatabaseSync } from "node:sqlite"
-import { connect } from "node:tls"
 import { setTimeout as sleep } from "node:timers/promises"
 import { fileURLToPath } from "node:url"
 import { promisify } from "node:util"
-import WebSocket, { createWebSocketStream } from "ws"
-import { TestRelay, stop } from "./relay.ts"
+import { TestRelay, stop, pairPhone } from "./relay.ts"
 
 const args = process.argv.slice(2)
 const remote = args.at(-1) === "--relay"
@@ -73,60 +70,7 @@ async function main() {
   for (let i=0;i<4;i++) await cli("create", "test"+i, "--provider","faux","--model","faux-1")
   assert.equal(await sample("cold"), null)
   const invite = gateway ? await cli("pair","--relay") : await cli("pair","--host","127.0.0.1")
-  const { port, pin, secret, relay } = JSON.parse(Buffer.from(invite.split(".")[1]!, "base64url").toString())
-  // The test owns both endpoints. Read only this temporary host's public certificate.
-  const db = new DatabaseSync(join(root,"mobile.sqlite"),{readOnly:true})
-  const cert = new X509Certificate(db.prepare("SELECT cert FROM identity WHERE id=1").get()!.cert as Uint8Array)
-  db.close()
-  assert.equal(cert.fingerprint256.replaceAll(":","").toLowerCase(),pin)
-
-  const outer = gateway ? new X509Certificate(readFileSync(join(gateway.dir,"relay.der"))) : null
-  async function tunnel() {
-    assert.ok(outer)
-    const ws = new WebSocket(relay.url, { ca: outer.toString(), perMessageDeflate:false,
-      handshakeTimeout:10000, maxPayload:16384 })
-    try {
-      await once(ws,"open")
-      ws.send(JSON.stringify({ op:"connect", route:relay.route, access:relay.access }))
-      const [first] = await once(ws,"message",{signal:AbortSignal.timeout(15000)})
-      assert.equal(JSON.parse(String(first)).op,"ready")
-      return createWebSocketStream(ws)
-    } catch (e) {
-      ws.terminate()
-      throw e
-    }
-  }
-  async function rpc(body: object, watch = false) {
-    const endpoint = gateway ? {socket:await tunnel()} : { host:"127.0.0.1", port }
-    const conn = connect({ ...endpoint, servername:"wtbot.local", ca:cert.toString() })
-    conn.setTimeout(30000,()=>conn.destroy(new Error("TLS sample timed out")))
-    try {
-      await once(conn,"secureConnect")
-      const payload = Buffer.from(JSON.stringify(body))
-      const length = Buffer.alloc(4)
-      length.writeUInt32BE(payload.length)
-      conn.write(Buffer.concat([length,payload]))
-      let data = Buffer.alloc(0)
-      for await (const chunk of conn) {
-        data = Buffer.concat([data,chunk])
-        while (data.length>=4) {
-          const n = data.readUInt32BE()
-          assert.ok(n>0 && n<=8*1024*1024)
-          if (data.length<n+4) break
-          const frame = JSON.parse(data.subarray(4,n+4).toString())
-          data = data.subarray(n+4)
-          if (frame.error) throw new Error("host returned " + frame.error)
-          if (!watch) return frame.data
-          if (frame.data.event === "state" && frame.data.work.finishedAtMs) return frame.data.work
-        }
-      }
-      throw new Error("incomplete response")
-    } finally { conn.destroy() }
-  }
-
-  const { token, relayAccess } = await rpc({command:"pair", secret, name:"isolated soak"})
-  if (gateway) relay.access = relayAccess
-  const request = (request:object) => rpc({token,request})
+  const { request, watch } = await pairPhone(root, invite, gateway)
   let pid: number|null = null
   let nextIdle = start + 3600000
   while (!stopped && Date.now() < end) {
@@ -135,7 +79,7 @@ async function main() {
     const send = {command:"send",bot,text,requestId:randomUUID()}
     const { workId } = await request(send)
     if (messages%10 === 0) assert.equal((await request(send)).workId, workId)
-    const result = await rpc({token,request:{command:"watch",id:workId}}, true)
+    const result = await watch(workId)
     assert.equal(result.reply?.text, "收到：" + text)
     assert.equal(result.workId,workId)
     if (messages%10===0) assert.equal((await request({command:"history",bot,limit:1}))[0].workId,workId)

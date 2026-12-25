@@ -27,7 +27,7 @@ WTBOT_PI_MODEL=provider/model-id
 # WTBOT_LISTEN=192.168.1.20:8765
 ```
 
-默认中继注册密钥位于 `~/.config/wtbot/relay/desktop.key`，也可设置 `WTBOT_RELAY_KEY_FILE`。自签证书另设 `WTBOT_RELAY_CERT`。Pi 读取本机 `~/.pi/agent/models.json`。安装包不含个人配置、配对码、密钥和聊天。新配对时可以授予管理权限，直接在手机创建第一个 Bot。发送消息会使用配置的模型服务，可能产生费用。
+0.6.1 允许多台电脑连接同一个中继地址。请向管理员领取自己专用的注册密钥，保存在本机并设为 0600。每台电脑只与自己的手机配对。默认中继注册密钥位于 `~/.config/wtbot/relay/desktop.key`，也可设置 `WTBOT_RELAY_KEY_FILE`。自签证书另设 `WTBOT_RELAY_CERT`。Pi 读取本机 `~/.pi/agent/models.json`。安装包不含个人配置、配对码、密钥和聊天。新配对时可以授予管理权限，直接在手机创建第一个 Bot。发送消息会使用配置的模型服务，可能产生费用。
 
 | 快捷键 | 操作 |
 | --- | --- |

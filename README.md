@@ -4,11 +4,11 @@
 
 [产品路线图](docs/roadmap.md) · [产品方向](docs/product.md) · [Bot 的记忆与成长](docs/bot-growth.md) · [开发文档](docs/README.md)
 
-0.6.0 预览版支持多个 Bot 各自的固定私聊，分别保留聊天记录、草稿和阅读位置。跨话题长期记忆和邀请朋友一起聊天仍在设计中。
+0.6.1 预览版支持多个 Bot 各自的固定私聊，分别保留聊天记录、草稿和阅读位置。跨话题长期记忆和邀请朋友一起聊天仍在设计中。
 
 **在 Android 上[扫码配对个人电脑](docs/runtime/mobile.md)，就能与桌面 Bot 进行文字私聊。** 配对后，手机可以收发消息、实时查看回复、停止生成和查阅历史。电脑额外授权后还可以[新建 Bot、修改系统提示词和切换模型](docs/runtime/bots.md)。Android 自带的离线会话使用预设回复。本地会话、群聊、草稿和文件仍留在设备上。只有桌面服务需要模型凭据。
 
-手机在家可[直连电脑](docs/runtime/mobile.md)，出门可用[自托管 WSS 中继](docs/runtime/relay.md)或[已有私网](docs/runtime/remote-access.md)。开启双路配对后，直连不可达时手机会通过中继连接同一台电脑。
+手机在家可[直连电脑](docs/runtime/mobile.md)，出门可用[自托管 WSS 中继](docs/runtime/relay.md)或[已有私网](docs/runtime/remote-access.md)。一个中继可以服务多台独立电脑，各自使用单独的注册密钥，手机只与自己的电脑配对。开启双路配对后，直连不可达时手机会通过中继连接同一台电脑。
 
 [桌面 Runtime](docs/runtime.md) 采用 **Rust + TypeScript**。Rust 服务在个人电脑上常驻，管理连接、持久化和调度。TypeScript 在按需启动的 Node.js 进程中运行 Pi Durable 和 pi-ai。现在可以在 Linux 上用[本机命令行](runtime/README.md)发送文字、订阅回复、停止任务和读取历史。
 

@@ -1,0 +1,22 @@
+#!/bin/bash
+# Server-only archive. No desktop dependencies, credentials or application data.
+set -euo pipefail
+root=$(cd "$(dirname "$0")/../.." && pwd)
+cd "$root"
+(cd runtime && cargo build --locked --release)
+bin=runtime/target/release/wtbot-runtime
+name="WT-Bot-Relay-$("$bin" --version | cut -d' ' -f2)-Linux-$(uname -m)"
+out="$root/dist"
+mkdir -p "$out"
+work=$(mktemp -d "$out/.relay.XXXXXXXX")
+trap 'rm -r -- "$work"' EXIT
+pkg="$work/$name"
+mkdir "$pkg"
+install -m 755 "$bin" "$pkg/"
+install -m 644 runtime/deploy/wtbot-relay.service "$pkg/"
+# Keep the offline instructions readable outside the source tree.
+sed -E 's/\[([^]]+)\]\(\.\.?\/[^)]+\)/\1/g; s/\[([^]]+)\]\(([a-z-]+\.md)(#[^)]*)?\)/\1/g' docs/runtime/relay.md > "$pkg/README.md"
+tar -C "$work" --owner=0 --group=0 -czf "$work/$name.tar.gz" "$name"
+mv "$work/$name.tar.gz" "$out/"
+(cd "$out" && sha256sum "$name.tar.gz" > "$name.tar.gz.sha256")
+echo "$out/$name.tar.gz"

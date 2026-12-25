@@ -75,7 +75,8 @@ async fn exercise_relay() -> Result<()> {
         Ok(tokio::spawn(gateway::run(
             listener,
             Some(acceptor(&dir)?),
-            desktop_key(&key)?,
+            dir.clone(),
+            keys::routes(&dir)?,
         )))
     };
     let hub = start(listener)?;
@@ -198,4 +199,174 @@ async fn exercise_relay() -> Result<()> {
     restarted.abort();
     db.shutdown().await?;
     Ok(())
+}
+
+#[test]
+fn registration_files_are_scoped_and_never_overwritten() -> Result<()> {
+    use std::os::unix::fs::{PermissionsExt, symlink};
+    let root = tempfile::tempdir()?;
+    let dir = root.path().join("gateway");
+    initialize(&dir, "localhost".into())?;
+    let default = keys::routes(&dir)?;
+    assert_eq!(default.len(), 1);
+    for bad in [
+        "",
+        ".",
+        "../other",
+        "a/b",
+        "name.key",
+        "default",
+        &"x".repeat(49),
+    ] {
+        assert!(keys::add(&dir, bad).is_err());
+    }
+    keys::add(&dir, "lab-2")?;
+    let both = keys::routes(&dir)?;
+    assert_eq!(both.len(), 2);
+    assert!(keys::add(&dir, "lab-2").is_err());
+    assert!(keys::routes(&dir)? == both);
+    let file = dir.join("desktops/lab-2.key");
+    assert_eq!(fs::metadata(&file)?.mode() & 0o777, 0o600);
+    fs::set_permissions(&file, fs::Permissions::from_mode(0o644))?;
+    assert!(keys::routes(&dir)? == default);
+    keys::revoke(&dir, "lab-2")?;
+    symlink(dir.join("desktop.key"), &file)?;
+    assert!(keys::add(&dir, "lab-2").is_err());
+    keys::revoke(&dir, "lab-2")?;
+    keys::add(&dir, "lab-2")?;
+    assert!(keys::routes(&dir)? != both);
+    keys::revoke(&dir, "default")?;
+    assert!(keys::routes(&dir)?.is_disjoint(&default));
+    assert!(keys::revoke(&dir, "default").is_err());
+    Ok(())
+}
+
+async fn register(endpoint: &Desktop) -> Result<Socket> {
+    endpoint
+        .open(Frame::Register {
+            key: endpoint.key.to_string(),
+        })
+        .await
+}
+
+async fn incoming(ws: &mut Socket) -> Result<String> {
+    while let Some(msg) = ws.next().await {
+        match msg? {
+            Message::Ping(_) => ws.flush().await?,
+            Message::Pong(_) => (),
+            other => {
+                let Frame::Incoming { ticket, .. } = parse(other)? else {
+                    bail!("expected incoming")
+                };
+                return Ok(ticket);
+            }
+        }
+    }
+    bail!("control connection closed")
+}
+
+async fn pending(
+    remote: &Arc<Desktop>,
+    ws: &mut Socket,
+) -> Result<(String, tokio::task::JoinHandle<Result<Socket>>)> {
+    let client = remote.clone();
+    let handle = tokio::spawn(async move {
+        client
+            .open(Frame::Connect {
+                route: proof(&client.key),
+                access: secret(),
+            })
+            .await
+    });
+    Ok((incoming(ws).await?, handle))
+}
+
+#[tokio::test]
+async fn shared_relay_isolates_tickets_capacity_replacement_and_live_revocation() -> Result<()> {
+    timeout(Duration::from_secs(15), async {
+        let root = tempfile::tempdir()?;
+        let dir = root.path().join("gateway");
+        initialize(&dir, "127.0.0.1".into())?;
+        let listener = TcpListener::bind("127.0.0.1:0").await?;
+        let endpoint = format!("wss://{}/", listener.local_addr()?);
+        let hub = tokio::spawn(gateway::run(
+            listener,
+            Some(acceptor(&dir)?),
+            dir.clone(),
+            keys::routes(&dir)?,
+        ));
+        let desktop =
+            |file: &str| Desktop::new(&endpoint, &dir.join(file), Some(dir.join("relay.der")));
+        let a = desktop("desktop.key")?;
+        let mut first = register(&a).await?;
+        keys::add(&dir, "second")?;
+        let b = desktop("desktops/second.key")?;
+        let mut second = loop {
+            if let Ok(ws) = register(&b).await {
+                break ws;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        };
+
+        let mut waiting = vec![];
+        for _ in 0..16 {
+            waiting.push(pending(&a, &mut first).await?.1);
+        }
+        assert!(
+            a.open(Frame::Connect {
+                route: proof(&a.key),
+                access: secret()
+            })
+            .await
+            .is_err()
+        );
+        let (ticket, phone) = pending(&b, &mut second).await?;
+        // Even knowing another route's ticket cannot redeem or consume it.
+        assert!(
+            a.open(Frame::Join {
+                key: a.key.to_string(),
+                ticket: ticket.clone()
+            })
+            .await
+            .is_err()
+        );
+        let mut replacement = register(&a).await?;
+        for task in waiting {
+            assert!(task.await?.is_err());
+        }
+        let mut host = b
+            .open(Frame::Join {
+                key: b.key.to_string(),
+                ticket: ticket.clone(),
+            })
+            .await?;
+        let mut client = phone.await??;
+        assert!(
+            b.open(Frame::Join {
+                key: b.key.to_string(),
+                ticket
+            })
+            .await
+            .is_err()
+        );
+        send(&mut client, Message::Binary(vec![17].into())).await?;
+        assert_eq!(host.next().await.unwrap()?.into_data().as_ref(), &[17]);
+
+        let (ticket, next) = pending(&a, &mut replacement).await?;
+        keys::revoke(&dir, "second")?;
+        assert!(!matches!(client.next().await, Some(Ok(Message::Binary(_)))));
+        assert!(register(&b).await.is_err());
+        let mut host_a = a
+            .open(Frame::Join {
+                key: a.key.to_string(),
+                ticket,
+            })
+            .await?;
+        let mut phone_a = next.await??;
+        send(&mut host_a, Message::Binary(vec![42].into())).await?;
+        assert_eq!(phone_a.next().await.unwrap()?.into_data().as_ref(), &[42]);
+        hub.abort();
+        Ok::<_, anyhow::Error>(())
+    })
+    .await?
 }

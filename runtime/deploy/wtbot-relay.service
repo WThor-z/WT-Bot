@@ -1,5 +1,5 @@
 [Unit]
-Description=WT-Bot personal relay behind a local TLS proxy
+Description=WT-Bot shared relay behind a local TLS proxy
 After=network.target
 
 [Service]
@@ -10,9 +10,9 @@ ExecStart=/opt/wtbot-relay/wtbot-runtime relay --dir /var/lib/wtbot-relay --bind
 Restart=on-failure
 RestartSec=3
 UMask=0077
-LimitNOFILE=256
+LimitNOFILE=1024
 TasksMax=32
-MemoryMax=128M
+MemoryMax=256M
 NoNewPrivileges=yes
 PrivateTmp=yes
 PrivateDevices=yes
