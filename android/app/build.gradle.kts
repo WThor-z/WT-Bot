@@ -12,8 +12,8 @@ android {
         manifestPlaceholders["appLabel"] = "@string/app_name"
         minSdk = 28
         targetSdk = 36
-        versionCode = 10
-        versionName = "0.6.2"
+        versionCode = 11
+        versionName = "0.6.3"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
     compileOptions {
@@ -26,7 +26,6 @@ android {
             initWith(getByName("release"))
             if (providers.gradleProperty("sideBySide").isPresent) {
                 applicationIdSuffix = ".preview"
-                manifestPlaceholders["appLabel"] = "WT-Bot 预览"
             }
             matchingFallbacks += "release"
             signingConfig = signingConfigs.getByName("debug")

@@ -17,10 +17,10 @@ release="${CARGO_TARGET_DIR:-target}/$target/release"
 cp "$release/wtbot-desktop.exe" "$pkg/WT-Bot.exe"
 cp "$release/wtbot-runtime.exe" "$app/"
 # Use a separate npm tree. Never include the developer's profiles or configuration.
-cp -r worker/{package.json,package-lock.json,tsconfig.json,src} "$stage/ts/"
+cp -r worker/{package.json,package-lock.json,tsconfig.json,src,editor} "$stage/ts/"
 npm --prefix "$stage/ts" ci --ignore-scripts --no-audit --no-fund
 npm --prefix "$stage/ts" run build
-cp -r "$stage/ts"/{dist,package.json,package-lock.json} "$app/worker/"
+cp -r "$stage/ts"/{dist,editor,package.json,package-lock.json} "$app/worker/"
 npm --prefix "$app/worker" ci --os=win32 --cpu=x64 --omit=dev --no-bin-links --ignore-scripts --no-audit --no-fund
 version=v26.5.0
 node=node-$version-win-x64

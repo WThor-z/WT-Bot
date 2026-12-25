@@ -107,3 +107,53 @@ pub fn replace(from: &Path, to: &Path) -> Result<()> {
     }
     Ok(())
 }
+
+use std::ptr::{null, null_mut};
+use windows_sys::Win32::{
+    Foundation::LocalFree,
+    Security::Cryptography::{
+        CRYPT_INTEGER_BLOB, CRYPTPROTECT_UI_FORBIDDEN, CryptProtectData, CryptUnprotectData,
+    },
+};
+use zeroize::{Zeroize, Zeroizing};
+
+pub fn protect(bytes: &[u8], encrypt: bool) -> Result<Zeroizing<Vec<u8>>> {
+    let input = CRYPT_INTEGER_BLOB {
+        cbData: bytes.len().try_into()?,
+        pbData: bytes.as_ptr().cast_mut(),
+    };
+    let mut output = CRYPT_INTEGER_BLOB::default();
+    // SAFETY: DPAPI reads input during the call and allocates the output via LocalAlloc.
+    unsafe {
+        let ok = if encrypt {
+            CryptProtectData(
+                &input,
+                null(),
+                null(),
+                null_mut(),
+                null_mut(),
+                CRYPTPROTECT_UI_FORBIDDEN,
+                &mut output,
+            )
+        } else {
+            CryptUnprotectData(
+                &input,
+                null_mut(),
+                null(),
+                null_mut(),
+                null_mut(),
+                CRYPTPROTECT_UI_FORBIDDEN,
+                &mut output,
+            )
+        };
+        ensure!(
+            ok != 0 && !output.pbData.is_null(),
+            "Windows 无法读取或保存密钥，请重新输入并取消勾选保存。"
+        );
+        let data = std::slice::from_raw_parts_mut(output.pbData, output.cbData as usize);
+        let result = Zeroizing::new(data.to_vec());
+        data.zeroize();
+        LocalFree(output.pbData.cast());
+        Ok(result)
+    }
+}

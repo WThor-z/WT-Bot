@@ -129,6 +129,14 @@ private slots:
         backend.refresh();
         QTRY_VERIFY(pair->isEnabled());
         save("desktop");
+        auto configure = window->findChild<QQuickItem *>("configureModel");
+        QVERIFY(configure && configure->isVisible() && configure->isEnabled());
+        QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier,
+            configure->mapToScene(configure->boundingRect().center()).toPoint());
+        QTRY_VERIFY(QFileInfo::exists(QDir::homePath()+"/models.args"));
+        QFile args(QDir::homePath()+"/models.args");
+        QVERIFY(args.open(QIODevice::ReadOnly));
+        QVERIFY(args.readAll().contains("worker/dist/editor.js"));
         QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier,
             pair->mapToScene(pair->boundingRect().center()).toPoint());
         QTRY_VERIFY(!backend.property("qr").toString().isEmpty());

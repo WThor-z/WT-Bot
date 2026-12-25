@@ -47,7 +47,7 @@ function config(value: unknown): value is Config {
   return fields(required, "botId version provider modelId credentialRef instructions workspaceId tools extensions")
     && (displayName === undefined || id(displayName))
     && (avatar === undefined || (typeof avatar === "string" && Array.from(avatar).length <= 8))
-    && (thinking === undefined || ["default", "off", "low", "medium", "high"].some(v => v === thinking))
+    && (thinking === undefined || ["default", "off", "minimal", "low", "medium", "high", "xhigh", "max"].some(v => v === thinking))
     && id(value.botId) && positive(value.version) && id(value.provider) && id(value.modelId)
     && id(value.credentialRef) && typeof value.instructions === "string" && id(value.workspaceId)
     && Array.isArray(value.tools) && value.tools.every(id)

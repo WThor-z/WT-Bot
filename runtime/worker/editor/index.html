@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="zh-CN">
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>模型设置 · WT-Bot</title>
+  <link rel="stylesheet" href="/style.css" />
+  <div id="wt-modelstudio">
+    <header class="flex split">
+      <div class="flex">
+        <span class="brand">W</span>
+        <h3>WT-Bot　/　模型设置</h3>
+        <span class="sub">仅本机</span>
+      </div>
+      <div class="flex">
+        <button data-act="import">导入 Pi 配置</button>
+        <button data-act="new">＋ 添加服务</button>
+        <button data-act="close" class="ghost">完成</button>
+      </div>
+    </header>
+    <div id="notice" role="status" aria-live="polite"></div>
+    <div class="frame">
+      <aside aria-label="模型库">
+        <input id="search" type="search" placeholder="查找服务、模型或 ID" aria-label="查找服务、模型或 ID" />
+        <div id="tree"></div>
+      </aside>
+      <main aria-label="模型编辑器">正在读取模型…</main>
+    </div>
+  </div>
+  <script type="module" src="/editor.js"></script>
+</html>

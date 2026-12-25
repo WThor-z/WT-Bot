@@ -1,6 +1,6 @@
 # Bot 配置与 Android 管理
 
-[开发文档](../README.md) · [设备配对](mobile.md) · [会话与工作](storage.md) · [模型选择](pi-model.md)
+[开发文档](../README.md) · [设备配对](mobile.md) · [会话与工作](storage.md) · [模型设置](../models.md)
 
 每个桌面 Bot 以稳定的 `botId` 对应一段私聊。手机用主机证书指纹和 `botId` 定位它。显示名、头像、提示词和模型都可以调整，改动不应另建聊天、移动旧消息、清空草稿或更改已接收工作的配置。
 
@@ -31,11 +31,13 @@ bot=./target/release/wtbot-runtime
 
 | 启用条件 | 供应商与模型 | 界面提供的思考强度 |
 | --- | --- | --- |
+| 在[模型设置](../models.md)中勾选「手机可选」 | `wt:服务名·地址与协议摘要` 下的模型 ID | default 和启用的档位 |
+| Windows 快速连接单个兼容接口 | `pi:desktop-摘要` 下的指定模型 | default |
 | 服务获得 `DEEPSEEK_API_KEY` | `deepseek` 下的 `deepseek-flash`、`deepseek-v4-pro` | 前者为 default、off、low、high，后者为 default、off、high |
 | 启动时设置 [WTBOT_PI_MODEL](pi-model.md) | `pi:供应商名` 下的指定模型 | default、low、medium、high |
 | 独立离线测试设置 `WTBOT_TEST_FAUX=1` | `faux` 下的 `faux-1` 和 `faux-2` | default |
 
-目录由 Rust 根据启动选项生成，不发请求探测可用性。Pi 文件在执行进程打开会话时才读取。自定义模型最终能否使用某个思考强度，取决于该模型的能力、Pi 适配器及供应商。切回 default 会撤销上次指定的强度。出于本机脚本兼容性，`create` 仍允许无密钥预建官方 DeepSeek Bot。手机保存和终端 `edit` 只能选目录内的模型。
+Rust 从启动选项和本地模型库生成目录，刷新时不会请求供应商。Pi 文件在执行进程打开会话时才读取。自定义模型最终能否使用某个思考强度，取决于该模型的能力、Pi 适配器及供应商。切回 default 会撤销上次指定的强度。模型库里的 Bot 覆盖优先于模型默认值。出于本机脚本兼容性，`create` 仍允许无密钥预建官方 DeepSeek Bot。手机保存和终端 `edit` 只能选目录内的模型。
 
 ## 消息与字段
 

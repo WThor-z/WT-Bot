@@ -33,6 +33,10 @@ relay.json
 relay.pending
 .enroll-*
 desktop.env
+model.env
+model-library.bin
+model-library.lock
+.models-*
 models.json
 auth.json
 conversations.json

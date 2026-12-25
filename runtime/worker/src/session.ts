@@ -1,3 +1,4 @@
+import { resolveModel } from "./library.js"
 import { randomUUID } from "node:crypto"
 import { lstatSync, mkdirSync } from "node:fs"
 import { join } from "node:path"
@@ -36,7 +37,8 @@ function databasePath(sessionId: string, create: boolean) {
 
 function agent(config: Config) {
   const { provider, modelId, instructions } = config
-  const thinkingLevel = config.thinking === "default" ? undefined : config.thinking
+  const thinkingLevel = config.provider.startsWith("wt:") ? resolveModel(config).thinking :
+    config.thinking === "default" ? undefined : config.thinking
   return { model: { provider, modelId }, instructions, thinkingLevel, tools: [], extensions: [], maxTurns: 1 }
 }
 

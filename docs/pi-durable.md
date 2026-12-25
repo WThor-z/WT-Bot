@@ -2,11 +2,11 @@
 
 [开发文档](README.md) · [Runtime 架构](runtime.md) · [执行引擎](pi-durable-engine.md) · 适用版本 `@earendil-works/pi-durable@1.10.0`
 
-Pi Durable 是一个可以嵌入应用的 TypeScript 库。给它一个存储后端、一组模型和一组扩展，它负责接收输入，组织模型上下文，跑模型与工具循环，保存执行进度，并让调用方查询、订阅和恢复工作。模型接入由 pi-ai 提供。手机如何连接、谁能发消息、聊天记录展示哪些内容，由使用这个库的应用决定。
+**安装桌面版时已经带上了 Pi Durable。** 只想让 Bot 回答问题，可以直接去[设置模型](models.md)。从源码开发时，运行 [npm ci](../runtime/README.md#构建和启动) 会安装项目锁定的版本。
 
-上游标记为实验性 API。这里按 [v1.10.0 文档](https://github.com/earendil-works/pi/blob/v1.10.0/packages/durable/README.md)、[公开导出](https://github.com/earendil-works/pi/blob/v1.10.0/packages/durable/src/index.ts)、[Harness 类型](https://github.com/earendil-works/pi/blob/v1.10.0/packages/durable/src/harness/types.ts)及 [Session、Tx 和存储类型](https://github.com/earendil-works/pi/blob/v1.10.0/packages/durable/src/types.ts)整理。本文覆盖应用开发者常用接口，完整重载和类型约束以对应版本的声明为准。
+接入代码时先分清谁保存了什么。[Rust 服务](runtime.md#一条消息如何完成)接收手机请求并保存用户可见的历史。TypeScript 进程用 Pi Durable 保存执行进度，通过 pi-ai 调用模型。中断后可以用提交号查回结果，具体做法见[提交与恢复示例](#提交与恢复示例)。
 
-在 WT-Bot 中，以下接口由 TypeScript 执行进程调用。Rust 负责业务接收、权限、进程调度与恢复。接入时同时参照 [Rust 与 Pi 的交接规则](runtime.md#一条消息如何完成)和[资源回收规则](runtime-resources.md)。
+本文按 [v1.10.0 文档](https://github.com/earendil-works/pi/blob/v1.10.0/packages/durable/README.md)、[公开导出](https://github.com/earendil-works/pi/blob/v1.10.0/packages/durable/src/index.ts)、[Harness](https://github.com/earendil-works/pi/blob/v1.10.0/packages/durable/src/harness/types.ts) 和[存储类型](https://github.com/earendil-works/pi/blob/v1.10.0/packages/durable/src/types.ts)整理。上游将 API 标为实验性，升级时要核对类型。
 
 [会话](#创建配置和恢复会话) · [排队与停止](#发送排队和停止) · [订阅与历史](#订阅回复读取历史和管理上下文) · [工具](#工具扩展和模型调用) · [审批与唤醒](#等审批定时唤醒和子任务) · [事务](#自定义状态与原子提交)
 

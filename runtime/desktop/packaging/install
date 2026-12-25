@@ -4,7 +4,13 @@ set -euo pipefail
 cd "$(dirname "$0")"
 node=$(command -v node) || { echo "Node.js 26.5+ is required." >&2; exit 1; }
 "$node" -e 'const [major,minor] = process.versions.node.split(".").map(Number); if (major < 26 || (major === 26 && minor < 5)) throw Error("Node.js 26.5+ is required")'
-test -x wtbot-runtime && test -x wtbot-desktop && test -x wtbot-tray && test -f worker/dist/index.js && test -f WT-Bot-Android.apk || exit 1
+test -x wtbot-runtime && test -x wtbot-desktop && test -x wtbot-tray && test -f worker/dist/index.js && test -f worker/dist/editor.js && test -f worker/editor/index.html && test -f WT-Bot-Android.apk || exit 1
+for pkg in pi-durable pi-ai; do
+    if [[ ! -f "worker/node_modules/@earendil-works/$pkg/dist/index.js" ]]; then
+        echo "Missing bundled $pkg. Extract the full WT-Bot archive and retry." >&2
+        exit 1
+    fi
+done
 base="$HOME/.local/opt/wtbot"
 apps="$HOME/.local/share/applications"
 units="$HOME/.config/systemd/user"

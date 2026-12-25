@@ -439,15 +439,22 @@ fn launch(node: &Path, script: &Path, data_dir: &Path, lock: &File) -> Result<Ch
             cmd.env(key, value);
         }
     }
+    #[cfg(windows)]
+    cmd.env("WTBOT_HOST_EXE", std::env::current_exe()?);
     // Only the server's explicit selection may authorize a Pi model. Never inherit
     // the rest of the user's environment or accept credential paths via IPC.
-    if let Some(selected) = std::env::var_os("WTBOT_PI_MODEL").filter(|s| !s.is_empty()) {
-        let agent = std::env::var_os("PI_CODING_AGENT_DIR")
-            .map(std::path::PathBuf::from)
-            .or_else(|| std::env::var_os("HOME").map(|p| Path::new(&p).join(".pi/agent")));
-        if let Some(agent) = agent.filter(|p| p.is_absolute()) {
-            cmd.env("WTBOT_PI_MODEL", selected)
-                .env("WTBOT_PI_MODELS_FILE", agent.join("models.json"));
+    if let Some(selected) = crate::desktop_model::selected() {
+        cmd.env("WTBOT_PI_MODEL", selected.name);
+        if let Some((url, key)) = selected.endpoint {
+            cmd.env("WTBOT_CHAT_URL", url)
+                .env("WTBOT_CHAT_KEY", key.as_str());
+        } else {
+            let agent = std::env::var_os("PI_CODING_AGENT_DIR")
+                .map(std::path::PathBuf::from)
+                .or_else(|| std::env::var_os("HOME").map(|p| Path::new(&p).join(".pi/agent")));
+            if let Some(agent) = agent.filter(|p| p.is_absolute()) {
+                cmd.env("WTBOT_PI_MODELS_FILE", agent.join("models.json"));
+            }
         }
     }
     #[cfg(unix)]

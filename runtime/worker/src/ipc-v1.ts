@@ -11,7 +11,7 @@ type Config = {
   instructions: string
   displayName?: string
   avatar?: string
-  thinking?: "default" | "off" | "low" | "medium" | "high"
+  thinking?: "default" | "off" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max"
   workspaceId: Id
   tools: string[]
   extensions: string[]

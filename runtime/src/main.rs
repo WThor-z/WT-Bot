@@ -44,6 +44,14 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Action {
+    /// Private pipe for the desktop model editor and worker.
+    #[command(hide = true)]
+    ModelStore {
+        #[arg(long)]
+        write: bool,
+        #[arg(long)]
+        bots: bool,
+    },
     #[cfg(unix)]
     /// Provision a private relay identity and desktop credential. Never overwrites files.
     RelayInit {
@@ -110,6 +118,7 @@ async fn serve(
     relay: Option<std::sync::Arc<desktop::Desktop>>,
 ) -> Result<()> {
     private_dir(dir)?;
+    wtbot_runtime::library::initialize(dir);
     let dir = dir.canonicalize()?;
     #[cfg(unix)]
     let lock = fs::OpenOptions::new()
@@ -289,6 +298,7 @@ async fn main() -> Result<()> {
         dir
     };
     match cli.action {
+        Action::ModelStore { write, bots } => wtbot_runtime::library::pipe(&dir, write, bots),
         Action::RelayEnroll { replace } => desktop::enroll(&dir, replace).await,
         #[cfg(unix)]
         Action::RelayInit { dir, host } => relay::initialize(&dir, host),

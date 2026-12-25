@@ -13,10 +13,10 @@ mkdir -p "$pkg/worker" "$work/ts"
 cp android/app/build/outputs/apk/preview/app-preview.apk "$pkg/WT-Bot-Android.apk"
 (cd runtime && cargo build --locked --release)
 cp runtime/target/release/wtbot-runtime "$pkg/"
-cp -r runtime/worker/{package.json,package-lock.json,tsconfig.json,src} "$work/ts/"
+cp -r runtime/worker/{package.json,package-lock.json,tsconfig.json,src,editor} "$work/ts/"
 npm --prefix "$work/ts" ci --ignore-scripts --no-audit --no-fund
 npm --prefix "$work/ts" run build
-cp -r "$work/ts"/{dist,package.json,package-lock.json} "$pkg/worker/"
+cp -r "$work/ts"/{dist,editor,package.json,package-lock.json} "$pkg/worker/"
 npm --prefix "$pkg/worker" ci --omit=dev --ignore-scripts --no-audit --no-fund
 runtime/desktop/bin/build
 cp runtime/desktop/build/{wtbot-desktop,wtbot-tray} runtime/desktop/packaging/* "$pkg/"

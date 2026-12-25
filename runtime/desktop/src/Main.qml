@@ -142,9 +142,18 @@ ApplicationWindow {
                     }
                 }
                 Rule {}
-                Stat {
-                    label: qsTr("Available models")
-                    value: !win.online ? "—" : win.runtimeInfo.models || qsTr("None configured")
+                RowLayout {
+                    Layout.fillWidth: true
+                    Stat {
+                        label: qsTr("Available models")
+                        value: !win.online ? "—" : win.runtimeInfo.models || qsTr("None configured")
+                    }
+                    ActionButton {
+                        objectName: "configureModel"
+                        text: qsTr("Model settings")
+                        enabled: !backend.busy
+                        onClicked: backend.openModels()
+                    }
                 }
                 Rule {}
                 RowLayout {

@@ -10,6 +10,8 @@
 
 每次提交携带接收时固定的 [Bot 配置](bots.md)。`Config` 可含 `displayName`、`avatar` 和 `thinking`，省略时分别采用 Bot ID、空头像和 Pi 的默认行为。执行进程只将模型、提示词、思考强度等执行参数交给 Pi。切回默认时显式清除之前配置的思考强度。Rust 和 TypeScript 要一起升级，旧版严格校验器可能拒绝新增字段。
 
+模型库的 `credentialRef` 固定为 `MODEL_LIBRARY`。服务标识、模型 ID 和手机选择的档位随 Bot 配置版本固定。Worker 在执行新请求时从本机模型库取密钥和参数，队列中的工作也可能读到后保存的采样设置。IPC 不传服务密钥、请求头或文件路径。可选档位为 `default`、`off`、`minimal`、`low`、`medium`、`high`、`xhigh` 和 `max`，实际集合由模型目录决定。
+
 内联回复除 `kind` 和 `text` 外可含 `usage`，固定为 `input`、`output`、`cacheRead`、`cacheWrite`、`totalTokens` 五个非负安全整数。计数来自最终的 Pi 助手消息。未报告有效总量、离线 faux 或旧记录时省略这一项。供应商原始对象、费用字段和推理内容不写入业务回复。历史数据无需重新计算。
 
 ## 帧与版本

@@ -23,5 +23,11 @@ cat > "$tmp/systemctl" <<'EOF'
 #!/bin/sh
 echo "$@" > "$HOME/restart.args"
 EOF
-chmod 700 "$tmp/wtbot-runtime" "$tmp/systemctl"
+mkdir -p "$tmp/worker/dist"
+touch "$tmp/worker/dist/editor.js"
+cat > "$tmp/node" <<'EOF'
+#!/bin/sh
+echo "$@" > "$HOME/models.args"
+EOF
+chmod 700 "$tmp/node" "$tmp/wtbot-runtime" "$tmp/systemctl"
 PATH="$tmp:$PATH" "$tmp/desktop-tests"

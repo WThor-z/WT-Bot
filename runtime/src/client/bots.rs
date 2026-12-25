@@ -7,24 +7,28 @@ use super::*;
 pub(super) struct Model {
     provider: String,
     model_id: String,
-    thinking: &'static [&'static str],
+    thinking: Vec<String>,
     #[serde(skip)]
     credential: &'static str,
 }
 
-fn catalog(deepseek: bool, pi: Option<&str>, faux: bool) -> Vec<Model> {
+fn levels(names: &[&str]) -> Vec<String> {
+    names.iter().map(|s| s.to_string()).collect()
+}
+
+fn catalog(deepseek: bool, pi: Option<&str>, custom: bool, faux: bool) -> Vec<Model> {
     let mut models = Vec::new();
     if deepseek {
         models.push(Model {
             provider: "deepseek".into(),
             model_id: "deepseek-flash".into(),
-            thinking: &["default", "off", "low", "high"],
+            thinking: levels(&["default", "off", "low", "high"]),
             credential: "DEEPSEEK_API_KEY",
         });
         models.push(Model {
             provider: "deepseek".into(),
             model_id: "deepseek-v4-pro".into(),
-            thinking: &["default", "off", "high"],
+            thinking: levels(&["default", "off", "high"]),
             credential: "DEEPSEEK_API_KEY",
         });
     }
@@ -38,7 +42,11 @@ fn catalog(deepseek: bool, pi: Option<&str>, faux: bool) -> Vec<Model> {
         models.push(Model {
             provider: format!("pi:{source}"),
             model_id: id.into(),
-            thinking: &["default", "low", "medium", "high"],
+            thinking: levels(if custom {
+                &["default"]
+            } else {
+                &["default", "low", "medium", "high"]
+            }),
             credential: "PI_MODEL",
         });
     }
@@ -47,7 +55,7 @@ fn catalog(deepseek: bool, pi: Option<&str>, faux: bool) -> Vec<Model> {
             models.push(Model {
                 provider: "faux".into(),
                 model_id: id.into(),
-                thinking: &["default"],
+                thinking: levels(&["default"]),
                 credential: "test",
             });
         }
@@ -56,11 +64,22 @@ fn catalog(deepseek: bool, pi: Option<&str>, faux: bool) -> Vec<Model> {
 }
 
 pub(super) fn models(local_create: bool) -> Vec<Model> {
-    catalog(
+    let pi = wtbot_runtime::desktop_model::selected();
+    let mut list = catalog(
         local_create || std::env::var("DEEPSEEK_API_KEY").is_ok_and(|s| !s.trim().is_empty()),
-        std::env::var("WTBOT_PI_MODEL").ok().as_deref(),
+        pi.as_ref().map(|p| p.name.as_str()),
+        pi.as_ref().is_some_and(|p| p.endpoint.is_some()),
         std::env::var("WTBOT_TEST_FAUX").as_deref() == Ok("1"),
-    )
+    );
+    for entry in wtbot_runtime::library::catalog() {
+        list.push(Model {
+            provider: entry.provider,
+            model_id: entry.id,
+            thinking: entry.thinking,
+            credential: "MODEL_LIBRARY",
+        });
+    }
+    list
 }
 
 pub(super) fn credential(profile: &BotProfile, local_create: bool) -> Result<&'static str> {
@@ -69,7 +88,7 @@ pub(super) fn credential(profile: &BotProfile, local_create: bool) -> Result<&'s
         .find(|m| m.provider == profile.provider && m.model_id == profile.model_id)
         .context("model_unavailable")?;
     ensure!(
-        model.thinking.contains(&profile.thinking.as_str()),
+        model.thinking.contains(&profile.thinking),
         "invalid_request"
     );
     Ok(model.credential)
@@ -104,11 +123,11 @@ mod tests {
 
     #[test]
     fn server_selection_is_exact_and_does_not_export_credential_references() {
-        assert!(catalog(false, None, false).is_empty());
-        assert!(catalog(false, Some("missing-model"), false).is_empty());
-        assert!(catalog(false, Some("/missing-provider"), false).is_empty());
+        assert!(catalog(false, None, false, false).is_empty());
+        assert!(catalog(false, Some("missing-model"), false, false).is_empty());
+        assert!(catalog(false, Some("/missing-provider"), false, false).is_empty());
         assert_eq!(
-            json!(catalog(true, Some("集群/org/model"), true)),
+            json!(catalog(true, Some("集群/org/model"), false, true)),
             json!([
                 {"provider":"deepseek","modelId":"deepseek-flash","thinking":["default","off","low","high"]},
                 {"provider":"deepseek","modelId":"deepseek-v4-pro","thinking":["default","off","high"]},

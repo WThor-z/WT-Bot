@@ -3,7 +3,7 @@ import assert from "node:assert/strict"
 
 globalThis.fetch = async (url, init) => {
   const request = new Request(url, init)
-  const custom = process.env.WTBOT_PI_MODEL === "测试集群/test-model"
+  const custom = !!process.env.WTBOT_CHAT_URL || process.env.WTBOT_PI_MODEL === "测试集群/test-model"
   assert.equal(request.url, custom ? "https://inference.example.invalid/api/v1/chat/completions" :
     "https://api.deepseek.com/chat/completions")
   assert.equal(request.method, "POST")

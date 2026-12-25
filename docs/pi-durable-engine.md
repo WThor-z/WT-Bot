@@ -2,9 +2,9 @@
 
 [开发文档](README.md) · [接口指南](pi-durable.md) · [Runtime 架构](runtime.md) · [Pi v1.10.0](https://github.com/earendil-works/pi/tree/v1.10.0/packages/durable) · Node.js 26.5.0
 
-用户问「第八页讲了什么？」。我们给同一个问题安排两条执行路径，一次直接回答，一次先调用 `read_page`。用 Pi 自带的 faux provider 指定模型返回，工具读取虚构的教材内容。两次都运行真实的 Harness、调度器和 SQLite 存储。WT-Bot 当前的执行配置见 [session.ts](../runtime/worker/src/session.ts)，离线回归用例见 [worker.test.mjs](../runtime/worker/test/worker.test.mjs)。
+提交问题后，为什么拿到了 ID 却还没有回答？`Submission.id` 指向用户提交的问题，`pi.live.run.taskId` 指向当前的生成任务。一次提问可能先后触发几个任务，等结果时要一直追踪原来的提交。
 
-最值得跟踪的是 **`Submission.id` 和 `pi.live.run.taskId`**。前者标识用户这次提交，后者指向当前负责推进这次工作的生成任务。即使任务换了，用户仍然可以等待原来的提交。
+下文用「第八页讲了什么？」走两遍。第一遍直接回答，第二遍先调用 `read_page` 再回答。两次都使用真实的 Harness、调度器和 SQLite，模型输出由 faux provider 指定，教材内容是虚构的。工具调用只用于演示 Pi 的行为。WT-Bot 私聊的实际配置见 [session.ts](../runtime/worker/src/session.ts)，回归用例见 [worker.test.mjs](../runtime/worker/test/worker.test.mjs)。
 
 ## 先看调用者会得到什么
 

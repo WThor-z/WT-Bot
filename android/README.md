@@ -2,6 +2,8 @@
 
 [项目首页](../README.md) · [交互与会话状态](../docs/android.md) · [代码与贡献指南](../AGENTS.md) · [应用构建配置](app/build.gradle.kts)
 
+只想在手机上试用？[下载 WT-Bot](../README.md)就能打开本地会话。下面的步骤用于修改代码、安装调试版和跑测试。调试版有自己的数据目录，测试前请先看[本地数据](#本地数据)。
+
 ## 配置开发环境
 
 用 Android Studio 打开本目录，或在此目录中运行 Gradle Wrapper。以下命令使用 `./gradlew`，Windows PowerShell 下改用 `.\gradlew.bat`。
@@ -22,7 +24,7 @@ adb devices
 ./gradlew assembleDebug
 ```
 
-调试包位于 `app/build/outputs/apk/debug/app-debug.apk`。要检查 R8 和资源压缩后的行为，可以安装单独的预览版。
+调试包位于 `app/build/outputs/apk/debug/app-debug.apk`。要检查 R8 和资源压缩后的行为，可以按 GitHub 发布包的方式构建。
 
 ```sh
 ./gradlew -PsideBySide assemblePreview
@@ -32,10 +34,10 @@ adb install -r app/build/outputs/apk/preview/app-preview.apk
 | 用途 | 构建任务 | 应用 ID |
 | --- | --- | --- |
 | 调试和设备测试 | `assembleDebug` | `dev.wthor.wtbot.debug` |
-| 独立预览 | `-PsideBySide assemblePreview` | `dev.wthor.wtbot.preview` |
-| 默认预览 | `assemblePreview` | `dev.wthor.wtbot` |
+| GitHub 发布包 | `-PsideBySide assemblePreview` | `dev.wthor.wtbot.preview` |
+| 不带后缀的本地构建 | `assemblePreview` | `dev.wthor.wtbot` |
 
-预览版采用本机调试签名。不同应用 ID 的数据彼此隔离。覆盖安装需要匹配原签名，卸载会删除该应用的本地数据。
+发布包沿用 0.6.2 的应用 ID 和本机调试签名，以便覆盖升级。应用名称为 WT-Bot。不同应用 ID 的数据彼此隔离。覆盖安装需要匹配原签名，卸载会删除该应用的本地数据。
 
 ## 运行测试
 

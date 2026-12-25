@@ -32,6 +32,7 @@ public:
     Q_INVOKABLE void copyInvite();
     Q_INVOKABLE void hideInvite();
     Q_INVOKABLE void openApk();
+    Q_INVOKABLE void openModels();
 
 public slots:
     Q_SCRIPTABLE void activate();

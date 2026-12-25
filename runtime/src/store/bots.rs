@@ -43,7 +43,10 @@ fn valid_label(s: &str, limit: usize) -> bool {
 }
 
 fn valid_thinking(s: &str) -> bool {
-    matches!(s, "default" | "off" | "low" | "medium" | "high")
+    matches!(
+        s,
+        "default" | "off" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max"
+    )
 }
 
 fn valid_instructions(s: &str) -> bool {

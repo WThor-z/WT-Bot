@@ -48,5 +48,7 @@
   "Cannot start the enrollment client.": "无法启动注册程序，请检查安装文件。",
   "Invitation expired, revoked or already used.": "邀请码已失效或已被使用，请联系管理员。",
   "Registration failed. Check the invitation and network, then retry.": "注册失败，请检查邀请码和网络后重试。",
-  "Saved. Restart the desktop service to connect.": "注册信息已保存，请重启桌面服务以连接中继。"
+  "Saved. Restart the desktop service to connect.": "注册信息已保存，请重启桌面服务以连接中继。",
+  "Model settings": "模型设置",
+  "Cannot open model settings. Check the installation.": "无法打开模型设置，请检查安装文件。"
 }

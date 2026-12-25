@@ -17,6 +17,16 @@ function limit(value: unknown, fallback: number) {
 // Only parse the selected provider's HTTPS chat endpoint and a literal API key.
 // Pi command substitutions, extra headers and executable extensions are not supported.
 function readSelection(name: string, id: string) {
+  if (process.env.WTBOT_CHAT_URL) {
+    const url = new URL(process.env.WTBOT_CHAT_URL)
+    const apiKey = process.env.WTBOT_CHAT_KEY
+    ensure(url.protocol === "https:" && !url.username && !url.password && !url.search && !url.hash)
+    ensure(apiKey && /^[!-~]{1,8192}$/.test(apiKey))
+    return {
+      baseUrl: url.href.replace(/\/+$/, ""), apiKey, reasoning: false,
+      contextWindow: 131072, maxTokens: 16384,
+    }
+  }
   const path = process.env.WTBOT_PI_MODELS_FILE
   ensure(path && isAbsolute(path))
   const stat = statSync(path)

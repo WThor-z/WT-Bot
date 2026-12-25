@@ -1,6 +1,6 @@
 //! Native, DPI-aware Win32 controls. Window handles and painting stay on the UI
 //! thread. IPC and enrollment run on a separate controller thread.
-use super::controller::{self, Action, Event, Secret, Status};
+use super::controller::{self, Action, Endpoint, Event, Secret, Status};
 use anyhow::{Context, Result, ensure};
 use qrcode::{Color, QrCode};
 use std::{
@@ -33,6 +33,10 @@ const REMEMBER: i32 = 103;
 const START: i32 = 104;
 const MANAGE: i32 = 105;
 const PAIR: i32 = 106;
+const SETTINGS: i32 = 110;
+const CUSTOM: i32 = 107;
+const URL: i32 = 108;
+const MODEL: i32 = 109;
 const INK: u32 = 0x342519;
 const SUB: u32 = 0x746552;
 const TEAL: u32 = 0x655700;
@@ -57,6 +61,7 @@ pub fn error(text: &str) {
 
 struct Window {
     hwnd: HWND,
+    bin: PathBuf,
     dpi: i32,
     dir: PathBuf,
     fonts: [HFONT; 4],
@@ -97,15 +102,37 @@ impl Window {
         unsafe {
             let edit = ES_AUTOHSCROLL | ES_PASSWORD;
             for (id, kind, label, style, x, y, w, h) in [
-                (INVITE, "EDIT", "", edit, 36, 150, 336, 34),
-                (KEY, "EDIT", "", edit, 36, 240, 336, 34),
+                (
+                    SETTINGS,
+                    "BUTTON",
+                    "模型设置",
+                    BS_OWNERDRAW,
+                    254,
+                    23,
+                    118,
+                    37,
+                ),
+                (INVITE, "EDIT", "", edit, 36, 111, 336, 30),
+                (
+                    CUSTOM,
+                    "BUTTON",
+                    "快速连接单个 OpenAI 兼容接口",
+                    BS_AUTOCHECKBOX,
+                    36,
+                    149,
+                    336,
+                    26,
+                ),
+                (URL, "EDIT", "", ES_AUTOHSCROLL, 36, 204, 336, 30),
+                (MODEL, "EDIT", "", ES_AUTOHSCROLL, 36, 263, 336, 30),
+                (KEY, "EDIT", "", edit, 36, 324, 336, 30),
                 (
                     REMEMBER,
                     "BUTTON",
                     "在此 Windows 账户保存密钥",
                     BS_AUTOCHECKBOX,
                     36,
-                    291,
+                    361,
                     333,
                     28,
                 ),
@@ -115,7 +142,7 @@ impl Window {
                     "连接并启动",
                     BS_OWNERDRAW,
                     36,
-                    350,
+                    401,
                     336,
                     46,
                 ),
@@ -160,7 +187,12 @@ impl Window {
                     SendMessageW(ctl, EM_SETLIMITTEXT, 8192, 0);
                 }
             }
-            if self.dir.join("model.dpapi").is_file() {
+            if let Ok((saved, _)) = controller::saved_model(&self.dir) {
+                if !saved.url.is_empty() {
+                    SendMessageW(self.item(CUSTOM), BM_SETCHECK, 1, 0);
+                    SetWindowTextW(self.item(URL), wide(&saved.url).as_ptr());
+                    SetWindowTextW(self.item(MODEL), wide(&saved.model).as_ptr());
+                }
                 SendMessageW(self.item(REMEMBER), BM_SETCHECK, 1, 0);
             }
             ensure!(SetTimer(self.hwnd, 1, 200, None) != 0, "无法创建状态计时器");
@@ -173,7 +205,17 @@ impl Window {
         let running = !s.state.is_empty();
         let idle = !self.busy.get();
         unsafe {
-            for id in [INVITE, KEY, REMEMBER] {
+            for id in [URL, MODEL] {
+                ShowWindow(
+                    self.item(id),
+                    if self.checked(CUSTOM) {
+                        SW_SHOW
+                    } else {
+                        SW_HIDE
+                    },
+                );
+            }
+            for id in [INVITE, CUSTOM, URL, MODEL, KEY, REMEMBER] {
                 EnableWindow(self.item(id), (idle && !running) as i32);
             }
             EnableWindow(self.item(START), idle as i32);
@@ -189,7 +231,7 @@ impl Window {
             };
             SetWindowTextW(self.item(START), wide(text).as_ptr());
             InvalidateRect(self.hwnd, null(), 0);
-            for id in [START, PAIR] {
+            for id in [START, PAIR, SETTINGS] {
                 InvalidateRect(self.item(id), null(), 0);
             }
         }
@@ -221,6 +263,30 @@ impl Window {
         if self.busy.get() {
             return;
         }
+        if id == SETTINGS {
+            use std::os::windows::process::CommandExt;
+            use std::process::{Command, Stdio};
+            let child = Command::new(self.bin.join("node.exe"))
+                .arg(self.bin.join("worker/dist/editor.js"))
+                .arg(self.bin.join("wtbot-runtime.exe"))
+                .current_dir(&self.bin)
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .creation_flags(windows_sys::Win32::System::Threading::CREATE_NO_WINDOW)
+                .spawn();
+            if child.is_err() {
+                error("无法打开模型设置，请检查安装文件。");
+            }
+            return;
+        }
+        if id == CUSTOM {
+            unsafe {
+                SetWindowTextW(self.item(KEY), wide("").as_ptr());
+            }
+            self.refresh();
+            return;
+        }
         if id == PAIR {
             self.send(Action::Pair(self.checked(MANAGE)));
             return;
@@ -235,9 +301,23 @@ impl Window {
             return;
         }
         let invite = self.secret(INVITE);
+        let endpoint = if self.checked(CUSTOM) {
+            let url = self.secret(URL).to_string();
+            let model = self.secret(MODEL).to_string();
+            if let Err(e) = wtbot_runtime::desktop_model::selector(&url, &model) {
+                error(&e.to_string());
+                return;
+            }
+            Endpoint { url, model }
+        } else {
+            Endpoint::default()
+        };
         let key = self.secret(KEY);
-        if key.is_empty() && !self.dir.join("model.dpapi").is_file() {
-            error("请填写自己的 DeepSeek API Key。");
+        if key.is_empty()
+            && !self.dir.join("model.dpapi").is_file()
+            && (self.checked(CUSTOM) || !wtbot_runtime::library::configured(&self.dir))
+        {
+            error("请点「模型设置」添加并启用模型，或在主窗口填写 API Key。");
             return;
         }
         if !invite.is_empty() {
@@ -257,6 +337,7 @@ impl Window {
         }
         self.send(Action::Start {
             invite,
+            endpoint,
             key,
             remember: self.checked(REMEMBER),
         });
@@ -349,16 +430,16 @@ impl Window {
         let state = match s.state.as_str() {
             "online" => "中继已连接",
             "connecting" => "连接中…",
-            "denied" => "授权失效，请停止后重新接入",
-            "unavailable" => "中继暂不可用，正在重试",
+            "denied" => "授权失效",
+            "unavailable" => "中继重连中",
             _ => "服务已停止",
         };
         let txt = |x, y, w, h, t: &str, f, c| self.label(dc, self.rect(x, y, w, h), t, f, c, false);
-        txt(36, 25, 240, 44, "WT-Bot", 3, INK);
+        txt(36, 17, 140, 44, "WT-Bot", 3, INK);
         txt(
-            36,
-            69,
-            336,
+            154,
+            30,
+            98,
             25,
             state,
             0,
@@ -366,7 +447,7 @@ impl Window {
         );
         txt(
             36,
-            114,
+            80,
             340,
             26,
             if self.dir.join("relay.json").is_file() {
@@ -377,29 +458,60 @@ impl Window {
             1,
             INK,
         );
+        if self.checked(CUSTOM) {
+            txt(
+                36,
+                178,
+                340,
+                24,
+                "Base URL   如 https://api.example.org/v1",
+                0,
+                INK,
+            );
+            txt(36, 237, 340, 24, "模型 ID", 0, INK);
+        } else {
+            txt(36, 196, 340, 30, "快速连接 · DeepSeek 官方接口", 1, INK);
+            txt(
+                36,
+                231,
+                340,
+                24,
+                "启动后，在手机上为 Bot 选择模型。",
+                0,
+                SUB,
+            );
+            txt(
+                36,
+                258,
+                340,
+                24,
+                "已在「模型设置」启用模型时，密钥可留空。",
+                0,
+                SUB,
+            );
+        }
         txt(
             36,
-            204,
+            297,
             340,
-            26,
+            24,
             if self.dir.join("model.dpapi").is_file() {
-                "DeepSeek API Key    已保存，留空沿用"
+                "API Key    设置未变时可留空"
             } else {
-                "DeepSeek API Key"
+                "API Key"
             },
             1,
             INK,
         );
         txt(
             36,
-            424,
-            340,
+            462,
+            344,
             24,
-            "使用时保持电脑联网，可将窗口最小化。",
+            "可最小化运行。关闭窗口会停止服务。",
             0,
             SUB,
         );
-        txt(36, 451, 344, 24, "关闭窗口会停止服务。", 0, SUB);
         txt(455, 24, 176, 36, "手机配对", 2, INK);
         self.label(
             dc,
@@ -527,7 +639,13 @@ pub fn run() -> Result<()> {
         .parent()
         .context("无法定位程序目录")?
         .join("runtime");
-    for f in ["wtbot-runtime.exe", "node.exe", "worker/dist/index.js"] {
+    for f in [
+        "wtbot-runtime.exe",
+        "node.exe",
+        "worker/dist/index.js",
+        "worker/node_modules/@earendil-works/pi-durable/dist/index.js",
+        "worker/node_modules/@earendil-works/pi-ai/dist/index.js",
+    ] {
         ensure!(
             bin.join(f).is_file(),
             "缺少 {f}。请先完整解压 ZIP，再启动 WT-Bot.exe。"
@@ -535,6 +653,7 @@ pub fn run() -> Result<()> {
     }
     let (tx, commands) = sync_channel(2);
     let (events, rx) = sync_channel(8);
+    let editor_bin = bin.clone();
     let data = dir.clone();
     let thread = std::thread::spawn(move || controller::run(bin, data, commands, events));
     // SAFETY: the class name and main window storage outlive dispatch. No GUI
@@ -597,6 +716,7 @@ pub fn run() -> Result<()> {
         });
         let ui = Box::new(Window {
             hwnd,
+            bin: editor_bin,
             dpi,
             dir,
             fonts,

@@ -264,3 +264,13 @@ void Backend::enroll(const QString &code) {
         refresh();
     });
 }
+
+void Backend::openModels() {
+    const auto dir = QCoreApplication::applicationDirPath();
+    const auto node = dir + "/node";
+    const auto script = dir + "/worker/dist/editor.js";
+    error.clear();
+    if (!QFileInfo::exists(script) || !QProcess::startDetached(node, {script, dir + "/wtbot-runtime"}, dir))
+        error = tr("Cannot open model settings. Check the installation.");
+    emit changed();
+}

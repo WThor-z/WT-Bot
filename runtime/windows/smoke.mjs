@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict'
 import { spawn, spawnSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdtempSync, rmSync, readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { once } from 'node:events'
@@ -54,6 +54,19 @@ async function run(check) {
 }
 
 try {
+  const key = 'synthetic-private-test-key'
+  const profile = {revision:'', providers:[{id:'wt:test',apiKey:key,models:[]}]}
+  function store(write) {
+    const result = spawnSync(exe, ['--data-dir', root, 'model-store', ...(write ? ['--write'] : [])],
+      {cwd:bin, env, input:write ? JSON.stringify(profile) : '', encoding:'utf8', timeout:10000, windowsHide:true})
+    assert.equal(result.status, 0, result.stderr)
+    return JSON.parse(result.stdout)
+  }
+  const saved = store(true)
+  assert.ok(saved.revision)
+  assert.ok(!readFileSync(join(root,'model-library.bin')).includes(key))
+  assert.deepEqual(store(false), saved)
+  assert.equal(saved.providers[0].apiKey, key)
   const bot = 'sample'
   const text = '你好，Windows'
   let id

@@ -1,3 +1,4 @@
+import { libraryProvider } from "./library.js"
 import { randomUUID } from "node:crypto"
 import { setTimeout as delay } from "node:timers/promises"
 import { lazyStream } from "@earendil-works/pi-ai/api/lazy"
@@ -13,11 +14,13 @@ export function validateScope(config: Config) {
   ensure(config.workspaceId === "default" && !config.tools.length && !config.extensions.length, "unauthorized")
   ensure((config.provider === "deepseek" && config.credentialRef === "DEEPSEEK_API_KEY") ||
     (config.provider.startsWith("pi:") && config.credentialRef === "PI_MODEL") ||
+    (config.provider.startsWith("wt:") && config.credentialRef === "MODEL_LIBRARY") ||
     (config.provider === "faux" && config.credentialRef === "test" && process.env.WTBOT_TEST_FAUX === "1"), "unauthorized")
 }
 
 function providerFor(config: Config): Provider {
   validateScope(config)
+  if (config.provider.startsWith("wt:")) return libraryProvider(config)
   if (config.provider.startsWith("pi:")) return piProvider(config)
   if (config.provider === "deepseek") {
     ensure(process.env.DEEPSEEK_API_KEY?.trim(), "unauthorized")

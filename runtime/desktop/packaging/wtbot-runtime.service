@@ -7,6 +7,7 @@ Type=exec
 UMask=0077
 WorkingDirectory=%h/.local/opt/wtbot
 EnvironmentFile=-%h/.config/wtbot/desktop.env
+EnvironmentFile=-%h/.config/wtbot/model.env
 ExecStart=%h/.local/opt/wtbot/serve
 KillMode=mixed
 TimeoutStopSec=35

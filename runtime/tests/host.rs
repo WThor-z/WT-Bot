@@ -57,12 +57,11 @@ impl Desktop {
         self.start_service(cmd, &[]);
     }
     fn start_service(&mut self, mut cmd: Command, args: &[&str]) {
-        let mut child = cmd
-            .args(["serve", "--idle-seconds", "1"])
-            .args(args)
-            .stdin(Stdio::null())
-            .spawn()
-            .unwrap();
+        cmd.arg("serve");
+        if !args.contains(&"--idle-seconds") {
+            cmd.args(["--idle-seconds", "1"]);
+        }
+        let mut child = cmd.args(args).stdin(Stdio::null()).spawn().unwrap();
         wait_for(|| {
             assert!(child.try_wait().unwrap().is_none(), "daemon died");
             self.dir().join("runtime.sock").exists()
@@ -492,5 +491,118 @@ fn dispatching_recovers_both_sides_of_the_submission_boundary() {
     d.start();
     wait_for(|| d.ok(&["get", &missing])["blockedReason"] == "missing_submission");
     assert_eq!(d.ok(&["get", &missing])["state"], "admitted");
+    d.stop();
+}
+
+#[test]
+#[ignore = "build worker with npm ci and npm run build first"]
+fn desktop_model_needs_no_pi_profile_and_never_redirects_old_bots() {
+    let mut d = Desktop::new();
+    let start = |d: &mut Desktop, url: &str| {
+        let mut cmd = d.cli();
+        cmd.env_remove("WTBOT_TEST_FAUX")
+            .env("WTBOT_CHAT_URL", url)
+            .env("WTBOT_CHAT_MODEL", "test-model")
+            .env("WTBOT_CHAT_KEY", "synthetic-key");
+        d.start_service(cmd, &["--worker", "tests/fixtures/desktop-model.mjs"]);
+    };
+    start(&mut d, "https://inference.example.invalid/api/v1/");
+    let models = d.ok(&["bot-catalog"])["models"].clone();
+    assert_eq!(models.as_array().unwrap().len(), 1);
+    assert_eq!(models[0]["modelId"], "test-model");
+    assert!(!models.to_string().contains("synthetic-key"));
+    assert!(!models.to_string().contains("example.invalid"));
+    let provider = models[0]["provider"].as_str().unwrap();
+    d.ok(&[
+        "create",
+        "reader",
+        "--provider",
+        provider,
+        "--model",
+        "test-model",
+    ]);
+    let reply = d.done(&d.send("reader", "hello"));
+    assert_eq!(reply["reply"]["text"], "可见正文");
+    d.stop();
+    let session = reply["sessionId"].as_str().unwrap();
+    for file in [
+        d.dir().join("host.sqlite"),
+        d.dir().join("sessions").join(session).join("pi.sqlite"),
+    ] {
+        assert!(
+            !fs::read(file)
+                .unwrap()
+                .windows(b"synthetic-key".len())
+                .any(|w| w == b"synthetic-key")
+        );
+    }
+    start(&mut d, "https://other.example.invalid/v1");
+    assert_ne!(d.ok(&["models"])[0]["provider"], provider);
+    let reply = d.done(&d.send("reader", "hello again"));
+    assert_eq!(reply["reason"], "unauthorized");
+    d.stop();
+}
+
+#[test]
+#[ignore = "build worker with npm ci and npm run build first"]
+fn multiple_providers_with_the_same_model_and_live_bot_overrides() {
+    let mut d = Desktop::new();
+    let editor = |dir: PathBuf, action: &str| {
+        let status = Command::new("node")
+            .env_clear()
+            .env("PATH", std::env::var_os("PATH").unwrap())
+            .arg("tests/fixtures/library.mjs")
+            .arg(env!("CARGO_BIN_EXE_wtbot-runtime"))
+            .arg(dir)
+            .arg(action)
+            .status()
+            .unwrap();
+        assert!(status.success());
+    };
+    let mut cmd = d.cli();
+    cmd.env_remove("WTBOT_TEST_FAUX");
+    d.start_service(
+        cmd,
+        &[
+            "--idle-seconds",
+            "30",
+            "--worker",
+            "tests/fixtures/library-transport.mjs",
+        ],
+    );
+    editor(d.dir(), "setup");
+    let list = d.ok(&["bot-catalog"])["models"].clone();
+    assert_eq!(list.as_array().unwrap().len(), 4);
+    assert!(!list.to_string().contains("synthetic-"));
+    assert!(!list.to_string().contains("example.invalid"));
+    assert_eq!(list[0]["thinking"], json!(["default", "off", "high"]));
+    for (bot, n) in [("first", 0), ("second", 2), ("third", 1)] {
+        d.ok(&[
+            "create",
+            bot,
+            "--provider",
+            list[n]["provider"].as_str().unwrap(),
+            "--model",
+            list[n]["modelId"].as_str().unwrap(),
+        ]);
+    }
+    let check = |bot: &str, provider: &str, model: &str, output: u32, temp: f64| {
+        let w = d.done(&d.send(bot, "test"));
+        assert_eq!(w["state"], "done", "{w}");
+        let mut actual: Value = serde_json::from_str(w["reply"]["text"].as_str().unwrap()).unwrap();
+        assert_eq!(actual["temp"].take().as_f64(), Some(temp));
+        assert_eq!(
+            actual,
+            json!({"provider":provider,"model":model,"path":"/v1/chat/completions",
+            "output":output,"temp":null,"p":0.9,"thinking":"high","keyMatches":true,"headerMatches":true})
+        );
+    };
+    check("first", "one", "chat", 1234, 0.);
+    check("second", "two", "chat", 4096, 0.1);
+    check("third", "one", "fast", 4096, 0.1);
+    let pid = d.ok(&["status"])["workerPid"].clone();
+    editor(d.dir(), "change");
+    check("first", "one", "chat", 666, 0.);
+    assert_eq!(d.ok(&["status"])["workerPid"], pid);
     d.stop();
 }

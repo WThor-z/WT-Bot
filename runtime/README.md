@@ -2,41 +2,52 @@
 
 [项目首页](../README.md) · [开发文档](../docs/README.md) · [架构](../docs/runtime.md) · [资源与实测](../docs/runtime-resources.md)
 
-当前可以在 Linux 上通过命令行创建 Bot、发送私聊文本、订阅回复、停止指定工作和分页读历史。Rust 常驻服务拥有业务数据和调度权，按需启动一个 Node.js 子进程。TypeScript 用 Pi Durable 为每个 Bot 维护独立的 SQLite 会话。没有任务时，只查历史或列出 Bot 都不会启动 Node.js。
+要在手机上聊天，请看 [Windows 安装](windows/README.md)或 [Linux 安装](desktop/README.md)。要给已有 Bot 换服务或调采样参数，直接看[模型设置](../docs/models.md)。
 
-[原生 Windows x64 预览版](windows/README.md)由 Rust Win32 窗口管理本机服务，随包提供 Windows Node.js 和 Android APK。窗口关闭后服务停止。
-
-以下命令面向 Linux，默认只监听用户私有目录内的 Unix socket。需要连接 Android 时，使用 `serve --listen <IP:端口>` 开启 TLS，再由本机终端生成配对码。完整步骤见[设备配对与私聊同步](../docs/runtime/mobile.md)。手机获得额外授权后可以[新建或编辑 Bot](../docs/runtime/bots.md)。跨网可以复用[已有私网](../docs/runtime/remote-access.md)，或配置[自托管 WSS 中继](../docs/runtime/relay.md)。后者在桌面使用 `serve --relay`，可单独启用，也可配合 `--listen` 使用。当前桌面服务尚未接入多人话题、后台任务、附件、工具和审批。
-
-[桌面窗口与安装包](desktop/README.md)提供可点击的启动入口、服务状态、手机配对和配套 APK。窗口通过本机控制套接字读取 Rust 服务状态，关闭窗口不会结束服务。已从桌面启动时，可以直接运行下方命令行客户端，无需再次启动 `serve`。
+下面用 Linux 命令行跑一轮私聊。Rust 服务接收消息，按需启动 Node.js，通过 Pi Durable 保存每个 Bot 的会话。只读历史时不需要启动模型进程。
 
 ## 构建和启动
 
-只部署共享中继时，在仓库根目录执行 `runtime/deploy/bundle-relay` 即可，无需安装 Node.js。服务器安装和密钥分发见[共享中继部署](../docs/runtime/relay.md)。
-
-使用带 C 编译器的 Linux 开发环境。本机验证版本为 Rust 1.100.0、Node.js 26.5.0 和 npm 11.17.0。Cargo 编译内置的 SQLite，TypeScript 依赖锁定在 [package-lock.json](worker/package-lock.json)。从仓库根目录执行以下命令。
+需要 C 编译器、Rust、Node.js 26.5+ 和 npm。从仓库根目录运行。npm 会按照[锁文件](worker/package-lock.json)安装 Pi Durable 和 pi-ai。
 
 ```sh
 cd runtime
 npm --prefix worker ci --ignore-scripts
 npm --prefix worker run build
 cargo build --release --locked
-./target/release/wtbot-runtime serve
 ```
 
-如果要使用本机 Pi 配置中的模型，按[选择 Pi 模型](../docs/runtime/pi-model.md)设置服务端的 `WTBOT_PI_MODEL`，再以 `--provider pi:供应商名 --model 模型ID` 创建 Bot。
-
-使用官方 DeepSeek 入口时，通过启动服务的环境提供 `DEEPSEEK_API_KEY`。密钥只需提供给 `serve`，配置记录中保存凭据名称。当前默认使用 DeepSeek 的 `deepseek-flash`。正常发送会把消息和所需上下文交给模型服务，可能产生费用。缺少凭据时仍能启动、读取历史和在本机预建官方 DeepSeek Bot。编辑和手机新建时需要选择桌面已启用的模型。新消息如果在提交前因缺少凭据失败，会保留 `failed / unauthorized` 记录。配置好密钥后重启服务，再以新请求发送。
-
-服务在前台运行。另开一个终端，进入同一个 `runtime/` 目录使用命令行。
+**先跑一轮离线对话。** 下面的命令只用临时目录和回声模型，不需要密钥。第一个终端打印数据目录后保持运行。
 
 ```sh
-bot=./target/release/wtbot-runtime
-"$bot" status
-"$bot" create reader --instructions '用中文回答，并注明推断所依据的原文。'
-"$bot" ask reader '请说明 SQLite 的 WAL 有什么作用。'
-"$bot" history reader --limit 10
+data=$(mktemp -d)
+echo "$data"
+WTBOT_TEST_FAUX=1 ./target/release/wtbot-runtime --data-dir "$data" serve
 ```
+
+另开终端进入同一个 `runtime/` 目录，填入刚才打印的目录。最后两条命令应分别显示「收到：你好」和这次对话的记录。
+
+```sh
+data='替换为第一个终端打印的目录'
+bot=./target/release/wtbot-runtime
+"$bot" --data-dir "$data" create reader --provider faux --model faux-1
+"$bot" --data-dir "$data" ask reader '你好'
+"$bot" --data-dir "$data" history reader --limit 10
+```
+
+**接入真实模型。** 在第二个终端运行下列命令，浏览器会打开[模型设置](../docs/models.md)。保存后，用 `models` 返回的完整 `provider` 和 `modelId` 创建另一个 Bot。给它发消息会将输入和必要的上下文交给供应商，可能产生费用。测试结束后按 Ctrl+C 停止服务，注意临时目录里也有保存的密钥。
+
+```sh
+node worker/dist/editor.js "$PWD/target/release/wtbot-runtime" "$data"
+"$bot" --data-dir "$data" models
+"$bot" --data-dir "$data" create live --provider '替换为 provider' --model '替换为 modelId'
+```
+
+长期使用时省略 `--data-dir` 使用默认目录。已从桌面窗口启动服务时可以直接运行客户端。还可以在启动服务前设置 `DEEPSEEK_API_KEY` 或[指定已有的 Pi 模型](../docs/runtime/pi-model.md)。本机可在没有密钥时预建官方 DeepSeek Bot，此时发送会失败。补好密钥后重启，再发一条新消息。
+
+## 连接手机和常用命令
+
+默认只监听私有目录里的 Unix socket。连接 Android 时请看[设备配对](../docs/runtime/mobile.md)和[管理 Bot](../docs/runtime/bots.md)。跨网可以用[已有私网](../docs/runtime/remote-access.md)或[自托管中继](../docs/runtime/relay.md)。只部署中继可在仓库根目录运行 `runtime/deploy/bundle-relay`，无需 Node.js。
 
 `ask` 等待最终正文。需要先拿到持久回执或查看流式进度时，用 `send`，再将返回的 `workId` 交给 `watch`、`get` 或 `stop`。所有命令都支持 `--help`。
 

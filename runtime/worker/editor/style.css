@@ -1,0 +1,392 @@
+#wt-modelstudio {
+  --bg: light-dark(#fff, #141922);
+  --well: light-dark(#f5f7f9, #1b222d);
+  --ink: light-dark(#192631, #ebf0f7);
+  --hint: light-dark(#596977, #a6b4c9);
+  --line: light-dark(#dce2e8, #343f51);
+  --tone: light-dark(#066659, #85e5cd);
+  --tint: light-dark(#dff2ec, #1b3e3b);
+  --hot: light-dark(#ae4320, #ffab8c);
+  --dense: 10px;
+  font:
+    14px/1.5 system-ui,
+    "Microsoft YaHei",
+    sans-serif;
+  color: var(--ink);
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 15px;
+  overflow: hidden;
+  container-type: inline-size;
+}
+#wt-modelstudio * {
+  box-sizing: border-box;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+#wt-modelstudio :is(button, input, select, textarea) {
+  font: inherit;
+  color: inherit;
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 8px 11px;
+  max-width: 100%;
+}
+#wt-modelstudio :is(input:not([type="checkbox"]), textarea, select) {
+  width: 100%;
+}
+#wt-modelstudio button {
+  cursor: pointer;
+  font-weight: 500;
+  line-height: 1.35;
+}
+#wt-modelstudio button:hover {
+  background: var(--well);
+  border-color: var(--tone);
+}
+#wt-modelstudio button.solid {
+  background: var(--tone);
+  color: var(--bg);
+  border-color: transparent;
+}
+#wt-modelstudio button.ghost {
+  background: transparent;
+  border-color: transparent;
+  color: var(--tone);
+  padding: 6px;
+}
+#wt-modelstudio .flex {
+  display: flex;
+  gap: 9px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+#wt-modelstudio .split {
+  justify-content: space-between;
+}
+#wt-modelstudio header {
+  padding: 16px 22px;
+  border-bottom: 1px solid var(--line);
+}
+#wt-modelstudio .brand {
+  background: var(--tone);
+  color: var(--bg);
+  border-radius: 10px;
+  padding: 5px 8px;
+  font-size: 16px;
+  font-weight: 700;
+}
+#wt-modelstudio .frame {
+  display: grid;
+  grid-template-columns: 245px minmax(0, 1fr);
+}
+#wt-modelstudio aside {
+  background: var(--well);
+  padding: 17px 13px;
+  border-right: 1px solid var(--line);
+}
+#wt-modelstudio main {
+  padding: 22px 24px;
+}
+#wt-modelstudio .sub,
+#wt-modelstudio small {
+  font-size: 12px;
+  color: var(--hint);
+  line-height: 1.55;
+}
+#wt-modelstudio h2,
+#wt-modelstudio h3 {
+  margin: 0;
+  line-height: 1.5;
+  font-weight: 600;
+}
+#wt-modelstudio h2 {
+  font-size: 21px;
+}
+#wt-modelstudio h3 {
+  font-size: 15px;
+}
+#wt-modelstudio .group {
+  padding: 14px 6px 4px;
+  font-size: 13px;
+  font-weight: 600;
+}
+#wt-modelstudio .entry {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 5px;
+  border: 0;
+  text-align: left;
+  padding: var(--dense) 10px;
+  width: 100%;
+  background: transparent;
+}
+#wt-modelstudio .entry[aria-pressed="true"] {
+  color: var(--tone);
+  background: var(--tint);
+}
+#wt-modelstudio .entry small {
+  display: block;
+  margin-top: 2px;
+  font-weight: 400;
+  font-family: ui-monospace, monospace;
+  font-size: 11px;
+}
+#wt-modelstudio .tabs {
+  display: flex;
+  gap: 3px 18px;
+  flex-wrap: wrap;
+  border-bottom: 1px solid var(--line);
+  margin: 18px 0;
+}
+#wt-modelstudio .tabs button {
+  padding: 9px 0;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  border-bottom: 2px solid transparent;
+  color: var(--hint);
+}
+#wt-modelstudio .tabs button[aria-pressed="true"] {
+  border-color: var(--tone);
+  color: var(--tone);
+  font-weight: 600;
+}
+#wt-modelstudio .fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 15px 18px;
+  margin: 16px 0;
+}
+#wt-modelstudio label {
+  display: grid;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 500;
+  align-content: start;
+}
+#wt-modelstudio .check {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  flex-wrap: wrap;
+  cursor: pointer;
+}
+#wt-modelstudio input[type="checkbox"] {
+  width: 16px;
+  height: 16px;
+  accent-color: var(--tone);
+  margin: 0;
+}
+#wt-modelstudio label input,
+#wt-modelstudio label select {
+  font-size: 14px;
+  font-weight: 400;
+}
+#wt-modelstudio .box {
+  background: var(--well);
+  border-radius: 10px;
+  padding: 14px 16px;
+  margin: 16px 0;
+}
+#wt-modelstudio .box code {
+  font-size: 12px;
+  white-space: pre-wrap;
+  color: var(--hint);
+}
+#wt-modelstudio .status {
+  color: var(--tone);
+  font-size: 13px;
+}
+#wt-modelstudio .warn {
+  color: var(--hot);
+  font-size: 13px;
+}
+#wt-modelstudio .sep {
+  padding: 14px 0;
+  border-top: 1px solid var(--line);
+}
+#wt-modelstudio textarea {
+  font:
+    12px/1.5 ui-monospace,
+    monospace;
+  resize: vertical;
+}
+#wt-modelstudio .wide {
+  grid-column: 1/-1;
+}
+#wt-modelstudio .foot {
+  border-top: 1px solid var(--line);
+  margin-top: 18px;
+  padding-top: 16px;
+}
+#wt-modelstudio .chip {
+  font-size: 12px;
+  color: var(--tone);
+  background: var(--tint);
+  padding: 4px 8px;
+  border-radius: 6px;
+}
+#wt-modelstudio details summary {
+  cursor: pointer;
+  padding: 5px 0;
+}
+#wt-modelstudio #wt-pick {
+  display: none;
+}
+@container (max-width:740px) {
+  #wt-modelstudio .frame {
+    grid-template-columns: 200px minmax(0, 1fr);
+  }
+  #wt-modelstudio main {
+    padding: 16px;
+  }
+  #wt-modelstudio .tabs {
+    gap: 3px 12px;
+  }
+}
+@container (max-width:630px) {
+  #wt-modelstudio .frame {
+    display: block;
+  }
+  #wt-modelstudio aside {
+    display: none;
+  }
+  #wt-modelstudio #wt-pick {
+    display: block;
+    padding: 12px 16px;
+    background: var(--well);
+  }
+  #wt-modelstudio .fields {
+    gap: 12px;
+  }
+  #wt-modelstudio header {
+    padding: 13px 16px;
+  }
+}
+@container (max-width:430px) {
+  #wt-modelstudio .fields {
+    grid-template-columns: 1fr;
+  }
+  #wt-modelstudio .tabs {
+    gap: 2px 14px;
+  }
+  #wt-modelstudio .sub {
+    font-size: 12px;
+  }
+}
+@media (pointer: coarse) {
+  #wt-modelstudio :is(button, select, input:not([type="checkbox"]), .check) {
+    min-height: 44px;
+  }
+  #wt-modelstudio :is(input, select, textarea) {
+    font-size: 16px;
+  }
+}
+:root {
+  color-scheme: light dark;
+  font-family: system-ui, sans-serif;
+}
+body {
+  margin: 0;
+  background: light-dark(#edf1f4, #0d1118);
+  padding: clamp(0px, 2vw, 28px);
+}
+#wt-modelstudio {
+  max-width: 1120px;
+  margin: auto;
+  box-shadow: 0 8px 32px #0000000a;
+}
+#wt-modelstudio .frame {
+  min-height: 680px;
+  grid-template-columns: 270px minmax(0, 1fr);
+}
+#wt-modelstudio .frame aside {
+  max-height: calc(100vh - 110px);
+  overflow-y: auto;
+  position: sticky;
+  top: 0;
+}
+#wt-modelstudio .tabs button {
+  line-height: 1.5;
+}
+#wt-modelstudio .group {
+  padding-top: 20px;
+}
+#wt-modelstudio #notice {
+  padding: 12px 22px;
+  background: var(--tint);
+  color: var(--tone);
+}
+#wt-modelstudio #notice.error {
+  color: var(--hot);
+  background: var(--well);
+}
+#wt-modelstudio #notice:empty {
+  display: none;
+}
+#wt-modelstudio .disabled {
+  opacity: 0.64;
+}
+#wt-modelstudio .box .fields {
+  margin-bottom: 0;
+}
+#wt-modelstudio button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+#wt-modelstudio .sub {
+  margin: 4px 0;
+}
+#wt-modelstudio .blank {
+  padding: 60px 6%;
+}
+#wt-modelstudio .list {
+  max-height: 300px;
+  overflow: auto;
+  margin: 15px 0;
+}
+#wt-modelstudio .list .check {
+  padding: 8px;
+}
+#wt-modelstudio #tree input {
+  position: sticky;
+  top: 0;
+}
+#wt-modelstudio .entry small {
+  font-size: 12px;
+}
+#wt-modelstudio input:disabled {
+  background: var(--well);
+}
+#wt-modelstudio details {
+  margin: 12px 0;
+}
+#wt-modelstudio .space {
+  margin: 14px 0;
+}
+#wt-modelstudio .badge {
+  font-size: 12px;
+  color: var(--tone);
+  background: var(--tint);
+  padding: 4px 8px;
+  border-radius: 6px;
+}
+@container (max-width:740px) {
+  #wt-modelstudio .frame {
+    grid-template-columns: 205px minmax(0, 1fr);
+  }
+}
+@container (max-width:630px) {
+  #wt-modelstudio .frame {
+    display: block;
+  }
+  #wt-modelstudio .frame aside {
+    display: block;
+    max-height: 200px;
+    position: static;
+    border-bottom: 1px solid var(--line);
+  }
+}

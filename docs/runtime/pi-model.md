@@ -2,7 +2,26 @@
 
 [开发文档](../README.md) · [桌面构建](../../runtime/README.md#构建和启动) · [Android 配对](mobile.md) · [资源管理](../runtime-resources.md)
 
-桌面服务支持从 Pi 的 `models.json` 选择一个使用 HTTPS 和 `openai-completions` 的文字模型。由本机启动服务的人指定供应商与模型。普通手机选择已经创建的 Bot，获得[管理权限](bots.md)的手机可以把桌面启用的模型分配给 Bot。使用这个入口会向所选供应商发送输入和必要的会话上下文，可能产生费用。
+如果你想一次添加多个模型，直接在[模型设置](../models.md)里导入 `models.json`。这篇说明适合在 Linux 上复用现有文件，只让服务读取其中一个模型。两种方式都无需安装 Pi CLI。
+
+## 文件示例
+
+默认路径为 `~/.pi/agent/models.json`。已有文件时，核对服务名、协议和模型 ID 即可。下面的地址和密钥都是示例。真实文件含有明文密钥，请限制文件权限为 `0600`。
+
+```json
+{
+  "providers": {
+    "example-provider": {
+      "api": "openai-completions",
+      "baseUrl": "https://api.example.org/v1",
+      "apiKey": "replace-with-your-own-key",
+      "models": [
+        { "id": "example-chat-model", "contextWindow": 65536, "maxTokens": 4096 }
+      ]
+    }
+  }
+}
+```
 
 ## 启用模型
 

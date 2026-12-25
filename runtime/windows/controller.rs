@@ -8,24 +8,46 @@ use std::{
     os::windows::process::CommandExt,
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
-    ptr::{null, null_mut},
     sync::mpsc::{Receiver, RecvTimeoutError, SyncSender},
     time::{Duration, Instant, SystemTime},
 };
-use windows_sys::Win32::{
-    Foundation::LocalFree,
-    Security::Cryptography::{
-        CRYPT_INTEGER_BLOB, CRYPTPROTECT_UI_FORBIDDEN, CryptProtectData, CryptUnprotectData,
-    },
-    System::Threading::CREATE_NO_WINDOW,
-};
-use wtbot_runtime::windows::check_file;
-use zeroize::{Zeroize, Zeroizing};
+use windows_sys::Win32::System::Threading::CREATE_NO_WINDOW;
+use wtbot_runtime::windows::{check_file, protect};
+use zeroize::Zeroizing;
 
 pub type Secret = Zeroizing<String>;
+#[derive(Default, PartialEq, Clone)]
+pub struct Endpoint {
+    pub url: String,
+    pub model: String,
+}
+
+// Legacy DPAPI blobs contain only the DeepSeek key. For custom endpoints
+// protect the key and destination together. Neither field may contain LF.
+pub fn saved_model(dir: &Path) -> Result<(Endpoint, Secret)> {
+    let path = dir.join("model.dpapi");
+    check_file(&path)?;
+    let raw = protect(&fs::read(path)?, false)?;
+    let text = std::str::from_utf8(&raw)?;
+    if let Some((url, rest)) = text.split_once('\n') {
+        let (model, key) = rest.split_once('\n').context("请重新输入模型设置。")?;
+        wtbot_runtime::desktop_model::selector(url, model)?;
+        Ok((
+            Endpoint {
+                url: url.into(),
+                model: model.into(),
+            },
+            Secret::new(key.into()),
+        ))
+    } else {
+        Ok((Endpoint::default(), Secret::new(text.into())))
+    }
+}
+
 pub enum Action {
     Start {
         invite: Secret,
+        endpoint: Endpoint,
         key: Secret,
         remember: bool,
     },
@@ -45,47 +67,6 @@ pub enum Event {
     Error(String),
 }
 
-fn protect(bytes: &[u8], encrypt: bool) -> Result<Zeroizing<Vec<u8>>> {
-    let input = CRYPT_INTEGER_BLOB {
-        cbData: bytes.len().try_into()?,
-        pbData: bytes.as_ptr().cast_mut(),
-    };
-    let mut output = CRYPT_INTEGER_BLOB::default();
-    // SAFETY: DPAPI reads input during the call and allocates the output via LocalAlloc.
-    unsafe {
-        let ok = if encrypt {
-            CryptProtectData(
-                &input,
-                null(),
-                null(),
-                null_mut(),
-                null_mut(),
-                CRYPTPROTECT_UI_FORBIDDEN,
-                &mut output,
-            )
-        } else {
-            CryptUnprotectData(
-                &input,
-                null_mut(),
-                null(),
-                null_mut(),
-                null_mut(),
-                CRYPTPROTECT_UI_FORBIDDEN,
-                &mut output,
-            )
-        };
-        ensure!(
-            ok != 0 && !output.pbData.is_null(),
-            "Windows 无法读取或保存密钥，请重新输入并取消勾选保存。"
-        );
-        let data = std::slice::from_raw_parts_mut(output.pbData, output.cbData as usize);
-        let result = Zeroizing::new(data.to_vec());
-        data.zeroize();
-        LocalFree(output.pbData.cast());
-        Ok(result)
-    }
-}
-
 fn command(bin: &Path) -> Command {
     let mut c = Command::new(bin.join("wtbot-runtime.exe"));
     c.current_dir(bin)
@@ -95,6 +76,9 @@ fn command(bin: &Path) -> Command {
         .stderr(Stdio::null())
         .env_remove("WTBOT_TEST_FAUX")
         .env_remove("WTBOT_PI_MODEL")
+        .env_remove("WTBOT_CHAT_URL")
+        .env_remove("WTBOT_CHAT_MODEL")
+        .env_remove("WTBOT_CHAT_KEY")
         .env_remove("DEEPSEEK_API_KEY");
     c
 }
@@ -114,19 +98,36 @@ impl Drop for Service {
     }
 }
 impl Service {
-    fn start(bin: &Path, dir: &Path, invite: Secret, key: Secret, remember: bool) -> Result<Self> {
+    fn start(
+        bin: &Path,
+        dir: &Path,
+        invite: Secret,
+        endpoint: Endpoint,
+        key: Secret,
+        remember: bool,
+    ) -> Result<Self> {
         let saved = dir.join("model.dpapi");
-        let reuse = key.is_empty();
+        let library_only = endpoint.url.is_empty()
+            && key.is_empty()
+            && !saved.is_file()
+            && wtbot_runtime::library::configured(dir);
+        let reuse = key.is_empty() && !library_only;
         let key = if reuse {
-            ensure!(saved.is_file(), "请输入自己的 DeepSeek API Key。");
-            check_file(&saved)?;
-            let raw = protect(&fs::read(&saved)?, false)?;
-            Secret::new(std::str::from_utf8(&raw)?.to_owned())
+            let (original, stored) =
+                saved_model(dir).context("无法读取已保存的密钥，请重新输入。")?;
+            ensure!(
+                endpoint == original,
+                "模型设置已更改，请重新输入对应的 API Key。"
+            );
+            stored
         } else {
             key
         };
         ensure!(
-            !key.is_empty() && key.bytes().all(|b| b.is_ascii_graphic()),
+            library_only
+                || !key.is_empty()
+                    && key.len() <= 8192
+                    && key.bytes().all(|b| b.is_ascii_graphic()),
             "请检查 API Key 格式。"
         );
         if !invite.is_empty() {
@@ -139,9 +140,19 @@ impl Service {
             );
         }
         ensure!(dir.join("relay.json").is_file(), "请先输入中继邀请码。");
-        if remember && !reuse {
+        if remember && !reuse && !library_only {
             let name = format!(".key-{}", uuid::Uuid::new_v4());
-            let encrypted = protect(key.as_bytes(), true)?;
+            let encrypted = if endpoint.url.is_empty() {
+                protect(key.as_bytes(), true)?
+            } else {
+                let config = Secret::new(format!(
+                    "{}\n{}\n{}",
+                    endpoint.url,
+                    endpoint.model,
+                    key.as_str()
+                ));
+                protect(config.as_bytes(), true)?
+            };
             wtbot_runtime::relay::save(dir, &name, &encrypted)?;
             let candidate = dir.join(name);
             if let Err(e) = wtbot_runtime::windows::replace(&candidate, &saved) {
@@ -151,13 +162,21 @@ impl Service {
         } else if !remember && saved.try_exists()? {
             fs::remove_file(&saved)?;
         }
-        let child = command(bin)
+        let mut server = command(bin);
+        if endpoint.url.is_empty() {
+            server.env("DEEPSEEK_API_KEY", key.as_str());
+        } else {
+            server
+                .env("WTBOT_CHAT_URL", endpoint.url)
+                .env("WTBOT_CHAT_MODEL", endpoint.model)
+                .env("WTBOT_CHAT_KEY", key.as_str());
+        }
+        let child = server
             .arg("serve")
             .arg("--worker")
             .arg(bin.join("worker/dist/index.js"))
             .arg("--node")
             .arg(bin.join("node.exe"))
-            .env("DEEPSEEK_API_KEY", key.as_str())
             .stdout(Stdio::piped())
             .spawn()?;
         Ok(Self(child))
@@ -212,11 +231,12 @@ pub fn run(bin: PathBuf, dir: PathBuf, commands: Receiver<Action>, events: SyncS
             match op {
                 Some(Action::Start {
                     invite,
+                    endpoint,
                     key,
                     remember,
                 }) => {
                     ensure!(service.is_none(), "请先停止服务");
-                    service = Some(Service::start(&bin, &dir, invite, key, remember)?)
+                    service = Some(Service::start(&bin, &dir, invite, endpoint, key, remember)?)
                 }
                 Some(Action::Stop) => {
                     service.take();
