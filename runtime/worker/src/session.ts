@@ -7,9 +7,9 @@ import {
   type Conversation, type DocumentWatch, type LiveState, type SubmissionId, type SubmissionRecord,
 } from "@earendil-works/pi-durable"
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node"
-import { ModelGate } from "./models.js"
+import { ModelGate, validateScope } from "./models.js"
 import { MAX_FRAME, type Pipe } from "./pipe.js"
-import { ensure, type Args, type Config, type Result, type Scope, type Wake } from "./protocol.js"
+import { ensure, Fault, type Args, type Config, type Result, type Scope, type Wake } from "./protocol.js"
 
 const binding = defineDoc({
   kind: "wt.binding", version: 1, scope: "conversation", history: "latest", fork: "initial",
@@ -47,7 +47,8 @@ export class Chat {
   private harness!: Harness
   private conversation!: Conversation
   private gate: ModelGate
-  private models: ReturnType<ModelGate["models"]>
+  private models?: ReturnType<ModelGate["models"]>
+  private original: Config
   private botId: string
   private seq = 0
   private active?: Active
@@ -58,17 +59,25 @@ export class Chat {
   constructor(readonly scope: Scope, private pipe: Pipe, config: Config) {
     this.botId = config.botId
     this.gate = new ModelGate(pipe, scope)
-    this.models = this.gate.models(config)
+    validateScope(config)
+    this.original = config
+  }
+
+  private currentModels() {
+    return this.models ??= this.gate.models(this.original)
   }
 
   async open({ conversationId, config }: Args<"open">): Promise<Result<"open">> {
     const { sessionId, epoch } = this.scope
     ensure(conversationId === null || conversationId === ROOT_CONVERSATION_ID, "blocked")
+    // New stores require a usable model. Existing stores can be inspected
+    // without credentials, even after the selected provider has changed.
+    if (conversationId === null) this.currentModels()
     const path = databasePath(sessionId, conversationId === null)
     const storage = await openNodeSqliteStorage(path, { busyTimeoutMs: 250 })
     try {
       this.harness = await Harness.open(storage, {
-        models: () => this.models, registry: createRegistry(),
+        models: () => this.currentModels(), registry: createRegistry(),
         settings: {
           extensions: [], stream: { maxRetries: 0, timeoutMs: 120_000 },
           contextRetentionMs: 30_000, documentRetentionMs: 30_000,
@@ -157,7 +166,6 @@ export class Chat {
     ensure(!this.closing, "busy")
     ensure(config.botId === this.botId, "conflict")
     const prior = await this.lookup(workId)
-    const models = this.gate.models(config)
     if (prior) {
       if (prior.type === "input" && prior.entry) {
         const entryId = prior.entry
@@ -169,7 +177,7 @@ export class Chat {
       return this.receipt(prior)
     }
     ensure(!this.active && !this.gate.busy && !(await this.live()).run, "busy")
-    this.models = models
+    this.models = this.gate.models(config)
     const next = agent(config)
     // configure is a patch. Explicit null clears a previous override on return to default.
     await this.conversation.configure({ ...next, thinkingLevel: next.thinkingLevel ?? null }, ctx)
@@ -191,7 +199,9 @@ export class Chat {
     this.gate.workId = work.workId
     const active: Active = { ...work }
     this.active = active
-    void this.deliver(active).catch(this.pipe.fatal)
+    void this.deliver(active).catch(() => {
+      if (this.opened) this.pipe.fatal()
+    })
   }
 
   private async deliver(active: Active) {
@@ -203,7 +213,14 @@ export class Chat {
     await this.unwatch(active)
     const result = await this.receipt(record)
     ensure(result.status === "done" || result.status === "unanswered", "storage_error")
-    await this.pipe.call("settled", this.scope, { workId: active.workId, ...result })
+    try {
+      await this.pipe.call("settled", this.scope, { workId: active.workId, ...result })
+    } catch (error) {
+      // Only the host's explicit conflict response guarantees durable
+      // isolation. Internal consistency errors still need recovery.
+      if (error instanceof Fault && error.code === "conflict") return
+      throw error
+    }
     this.active = undefined
     this.gate.workId = undefined
   }
@@ -212,7 +229,10 @@ export class Chat {
     ensure(!this.closing, "busy")
     const { submissions } = await this.harness.inspect(ctx)
     ensure(submissions.every(s => s.id === (this.active ?? this.checked)?.id), "blocked")
-    if (this.checked) this.listen(this.checked)
+    if (this.checked) {
+      this.currentModels()
+      this.listen(this.checked)
+    }
     this.harness.resume()
     return this.wake()
   }
@@ -281,6 +301,14 @@ export class Chat {
     if (!await this.ready()) return { ready: false }
     this.closing = { token: randomUUID(), wake: this.wake() }
     return { ready: true, ...this.closing }
+  }
+
+  // An isolated store keeps its unfinished durable tasks for manual repair.
+  // Unlike a clean close, it must not report an idle checkpoint to the host.
+  async isolate() {
+    this.opened = false
+    if (this.active) await this.unwatch(this.active)
+    await this.harness.close(ctx)
   }
 
   async close(token: string) {

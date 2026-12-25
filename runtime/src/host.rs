@@ -225,6 +225,47 @@ impl<'a> Host<'a> {
         Ok(true)
     }
 
+    // Keep needs_check and the original epoch until manual repair. Only a
+    // failed handoff or transport fault requires retiring the shared worker.
+    async fn isolate(&mut self, scope: &Scope, reason: &str) -> Result<()> {
+        let key = scope.session_id.clone();
+        let epoch = scope.epoch;
+        let reason = reason.to_owned();
+        self.shared
+            .db
+            .run(move |db| {
+                if db.session(&key)?.blocked_reason.is_none() {
+                    db.block_session(&key, epoch, &reason)?;
+                }
+                Ok(())
+            })
+            .await?;
+        self.shared.refresh_all();
+        self.worker()?
+            .call("isolate", Some(scope.clone()), Value::Null)
+            .await
+            .map_err(|_| anyhow::anyhow!("failed to close isolated worker session"))?;
+        self.routes.close(scope);
+        self.slots.remove(&scope.session_id);
+        Ok(())
+    }
+
+    async fn session_error(&mut self, scope: &Scope, error: anyhow::Error) -> Result<()> {
+        if error.is::<crate::store::TerminalConflict>() {
+            return self.isolate(scope, "terminal_conflict").await;
+        }
+        match worker::error_code(&error) {
+            Some("busy") => {
+                self.retry_busy = true;
+                Ok(())
+            }
+            Some(code @ ("storage_error" | "blocked" | "conflict" | "unauthorized")) => {
+                self.isolate(scope, code).await
+            }
+            _ => Err(error),
+        }
+    }
+
     async fn make_room(&mut self) -> Result<bool> {
         if self.slots.len() < SESSION_LIMIT {
             return Ok(true);
@@ -289,7 +330,7 @@ impl<'a> Host<'a> {
                             })
                             .await?;
                     }
-                    "blocked" | "stale_epoch" | "storage_error" | "conflict" => {
+                    "blocked" | "stale_epoch" | "storage_error" | "conflict" | "unauthorized" => {
                         self.shared
                             .db
                             .run(move |db| db.block_session(&id, epoch, &reason))
@@ -346,11 +387,7 @@ impl<'a> Host<'a> {
             }
             let scope = slot.scope.clone();
             if let Err(e) = self.dispatch(&scope, &work).await {
-                if worker::error_code(&e) == Some("busy") {
-                    self.retry_busy = true;
-                } else {
-                    return Err(e);
-                }
+                self.session_error(&scope, e).await?;
             }
         }
         self.reopen_idle().await?;
@@ -411,7 +448,10 @@ impl<'a> Host<'a> {
             }
             if self.open(&w).await? {
                 let scope = self.slots[&w.session_id].scope.clone();
-                self.resume(&scope).await?;
+                if let Err(e) = self.resume(&scope).await {
+                    self.session_error(&scope, e).await?;
+                    continue;
+                }
                 // Recoveries with no pending work should not keep crowding out new work.
                 if !self.close(&w.session_id).await? {
                     self.retry_busy = true

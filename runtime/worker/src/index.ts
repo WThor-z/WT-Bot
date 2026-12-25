@@ -48,6 +48,10 @@ async function handle(call: SessionCall) {
     case "resume": return chat.resume()
     case "signal": throw new Fault("unauthorized")
     case "prepareClose": return chat.prepareClose()
+    case "isolate":
+      await chat.isolate()
+      chats.delete(sessionId)
+      return ack
     case "close":
       await chat.close(call.body.token)
       chats.delete(sessionId)
@@ -77,7 +81,7 @@ function dispatch(call: HostCall, bytes: number) {
     return pipe.end()
   }
 
-  const budget = ["stop", "signal", "prepareClose", "close"].includes(call.method) ? control : ordinary
+  const budget = ["stop", "signal", "prepareClose", "close", "isolate"].includes(call.method) ? control : ordinary
   ensure(budget.count < budget.maxCount && budget.bytes + bytes <= budget.maxBytes, "busy")
   budget.count++
   budget.bytes += bytes

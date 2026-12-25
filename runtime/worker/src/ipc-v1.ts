@@ -58,6 +58,7 @@ type HostCalls = {
   ]
   prepareClose: [null, { ready: false } | { ready: true; token: Id; wake: Wake }]
   close: [{ token: Id }, Ack]
+  isolate: [null, Ack]
 }
 
 type WorkerCalls = {

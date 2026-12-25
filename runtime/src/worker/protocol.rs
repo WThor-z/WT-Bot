@@ -86,7 +86,9 @@ fn scope(frame: &Value) -> Result<Option<Scope>> {
 pub(super) fn priority(method: &str, scope: Option<&Scope>) -> Result<bool> {
     match (method, scope) {
         ("hello" | "ping" | "shutdown", None) => Ok(true),
-        ("stop" | "signal" | "prepareClose" | "close", Some(s)) if valid_scope(s) => Ok(true),
+        ("stop" | "signal" | "prepareClose" | "close" | "isolate", Some(s)) if valid_scope(s) => {
+            Ok(true)
+        }
         ("open" | "inspect" | "submit" | "watch" | "resume", Some(s)) if valid_scope(s) => {
             Ok(false)
         }
@@ -201,7 +203,9 @@ fn submission(body: &Value) -> bool {
 fn success(method: &str, body: &Value) -> bool {
     match method {
         "hello" => fields(body, 2) && id(&body["workerId"]) && id(&body["piVersion"]),
-        "ping" | "shutdown" | "watch" | "close" => fields(body, 1) && body["ok"] == true,
+        "ping" | "shutdown" | "watch" | "close" | "isolate" => {
+            fields(body, 1) && body["ok"] == true
+        }
         "open" => fields(body, 2) && number(&body["conversationId"]) && wake(&body["wake"]),
         "inspect" => {
             let sub = &body["submission"];

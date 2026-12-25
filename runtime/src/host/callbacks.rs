@@ -9,7 +9,7 @@ use uuid::Uuid;
 
 use crate::{
     client::Shared,
-    store::Terminal,
+    store::{Terminal, TerminalConflict},
     worker::{Scope, Worker},
 };
 
@@ -109,7 +109,12 @@ pub(super) async fn settle(
         .run(move |db| {
             // Epoch alone is not unique across different sessions.
             ensure!(db.work(&id)?.session_id == s.session_id, "foreign work");
-            db.settle(&id, s.epoch, result)?;
+            if let Err(error) = db.settle(&id, s.epoch, result) {
+                if error.is::<TerminalConflict>() {
+                    db.block_session(&s.session_id, s.epoch, "terminal_conflict")?;
+                }
+                return Err(error);
+            }
             db.clear_failures(&s.session_id, s.epoch)
         })
         .await?;
@@ -163,6 +168,11 @@ async fn handle(
 ) -> Result<()> {
     let scope: Scope = serde_json::from_value(msg["scope"].clone())?;
     let body = &msg["body"];
+    if msg["method"] == "release" {
+        // An isolated model may release its permit after its route closed.
+        permits.release(&scope, body["permitId"].as_str().unwrap());
+        return worker.reply(msg, Ok(json!({"ok":true}))).await;
+    }
     if !routes.accepts(&scope, msg) {
         if msg["kind"] == "call" {
             worker.reply(msg, Err("stale_epoch")).await?
@@ -202,13 +212,13 @@ async fn handle(
     }
     let reply = match msg["method"].as_str() {
         Some("permit") if body["resource"] == "model" => Ok(permits.acquire(&scope, body)),
-        Some("release") => {
-            permits.release(&scope, body["permitId"].as_str().unwrap());
-            Ok(json!({"ok":true}))
-        }
         Some("settled") => {
             let id = body["workId"].as_str().unwrap();
             if let Err(e) = settle(shared, &scope, id, terminal(body)).await {
+                if e.is::<TerminalConflict>() {
+                    shared.refresh_all();
+                    return worker.reply(msg, Err("conflict")).await;
+                }
                 worker.reply(msg, Err("storage_error")).await?;
                 return Err(e);
             }
@@ -246,6 +256,54 @@ pub(super) async fn pump(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[tokio::test]
+    async fn conflicting_settlement_blocks_only_the_original_session() -> Result<()> {
+        let db = crate::db::Db::open(":memory:".into()).await?;
+        let (scope, id) = db
+            .run(|db| {
+                let config = json!({
+                    "provider":"example", "modelId":"m1", "credentialRef":"key",
+                    "workspaceId":"default", "instructions":"", "tools":[], "extensions":[]
+                });
+                db.create_bot("a", &config)?;
+                db.create_bot("b", &config)?;
+                let work = db.send("a", "phone", "1", 1, &json!({"text":"one"}))?;
+                db.send("b", "phone", "2", 1, &json!({"text":"two"}))?;
+                let session_id = work.session_id;
+                let epoch = db.open_session(&session_id)?.epoch;
+                db.bind_session(&session_id, epoch, 1)?;
+                db.claim(&work.work_id, epoch)?;
+                Ok((Scope { session_id, epoch }, work.work_id))
+            })
+            .await?;
+        let shared = Shared::new(db.clone(), None, None, None);
+        let done = |text: &str| Terminal::Done {
+            submission_id: 1,
+            answer_id: 2,
+            output: json!({"kind":"inline","text":text}),
+            stop_reason: "stop".into(),
+        };
+        settle(&shared, &scope, &id, done("first")).await?;
+        settle(&shared, &scope, &id, done("first")).await?;
+        assert!(
+            settle(&shared, &scope, &id, done("different"))
+                .await
+                .unwrap_err()
+                .is::<TerminalConflict>()
+        );
+        db.run(move |db| {
+            assert_eq!(
+                db.session(&scope.session_id)?.blocked_reason.as_deref(),
+                Some("terminal_conflict")
+            );
+            assert_eq!(db.work(&id)?.reply.unwrap()["text"], "first");
+            assert_eq!(db.ready(1)?[0].bot_id, "b");
+            Ok(())
+        })
+        .await?;
+        db.shutdown().await
+    }
+
     #[test]
     fn permits_are_bounded_idempotent_and_owned() {
         let mut permits = Permits::default();

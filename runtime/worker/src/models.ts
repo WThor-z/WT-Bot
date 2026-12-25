@@ -9,15 +9,21 @@ import { piProvider } from "./pi-model.js"
 import type { Pipe } from "./pipe.js"
 
 // The server selects allowed providers. The IPC config cannot supply paths, keys or tools.
-function providerFor(config: Config): Provider {
+export function validateScope(config: Config) {
   ensure(config.workspaceId === "default" && !config.tools.length && !config.extensions.length, "unauthorized")
+  ensure((config.provider === "deepseek" && config.credentialRef === "DEEPSEEK_API_KEY") ||
+    (config.provider.startsWith("pi:") && config.credentialRef === "PI_MODEL") ||
+    (config.provider === "faux" && config.credentialRef === "test" && process.env.WTBOT_TEST_FAUX === "1"), "unauthorized")
+}
+
+function providerFor(config: Config): Provider {
+  validateScope(config)
   if (config.provider.startsWith("pi:")) return piProvider(config)
   if (config.provider === "deepseek") {
-    ensure(config.credentialRef === "DEEPSEEK_API_KEY" && process.env.DEEPSEEK_API_KEY?.trim(), "unauthorized")
+    ensure(process.env.DEEPSEEK_API_KEY?.trim(), "unauthorized")
     return deepseekProvider()
   }
-  ensure(config.provider === "faux" && process.env.WTBOT_TEST_FAUX === "1"
-    && config.credentialRef === "test" && ["faux-1", "faux-2"].includes(config.modelId), "unauthorized")
+  ensure(config.provider === "faux" && ["faux-1", "faux-2"].includes(config.modelId), "unauthorized")
   const fake = fauxProvider({ models: [{ id: config.modelId }], tokensPerSecond: 15, tokenSize: { min: 1, max: 1 } })
   return {
     ...fake.provider,

@@ -380,7 +380,7 @@ impl Store {
                     && work.reply == reply
                     && work.stop_reason == stop_reason
                     && work.reason == reason,
-                "conflicting terminal result"
+                TerminalConflict
             );
         } else {
             ensure!(

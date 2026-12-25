@@ -73,27 +73,42 @@ impl Host<'_> {
             .map(|s| (s.scope.clone(), s.active.clone(), s.stopping))
             .collect();
         for (scope, active, stopping) in open {
-            let id = scope.session_id.clone();
-            let state = self.shared.db.run(move |db| db.session(&id)).await?;
-            if let Some(key) = active {
-                let w = self.shared.work(&key).await?;
-                if w.finished_at_ms.is_some() {
-                    self.routes.active(&scope, None);
-                    let slot = self.slots.get_mut(&scope.session_id).unwrap();
-                    slot.active = None;
-                    slot.stopping = false;
-                    slot.watching = false;
-                    slot.idle_since = Instant::now();
-                } else {
-                    if w.stop_requested && !stopping {
-                        self.request_stop(&scope, &key).await?
-                    }
-                    self.watch(&scope, &key).await?;
+            if let Err(e) = self.service_session(&scope, active, stopping).await {
+                self.session_error(&scope, e).await?;
+            }
+        }
+        Ok(())
+    }
+
+    async fn service_session(
+        &mut self,
+        scope: &Scope,
+        active: Option<String>,
+        stopping: bool,
+    ) -> Result<()> {
+        let id = scope.session_id.clone();
+        let state = self.shared.db.run(move |db| db.session(&id)).await?;
+        if let Some(reason) = state.blocked_reason {
+            return self.isolate(scope, &reason).await;
+        }
+        if let Some(key) = active {
+            let w = self.shared.work(&key).await?;
+            if w.finished_at_ms.is_some() {
+                self.routes.active(scope, None);
+                let slot = self.slots.get_mut(&scope.session_id).unwrap();
+                slot.active = None;
+                slot.stopping = false;
+                slot.watching = false;
+                slot.idle_since = Instant::now();
+            } else {
+                if w.stop_requested && !stopping {
+                    self.request_stop(scope, &key).await?
                 }
+                self.watch(scope, &key).await?;
             }
-            if state.wake_at_ms.is_some_and(|at| at <= now_ms()) {
-                self.resume(&scope).await?
-            }
+        }
+        if state.wake_at_ms.is_some_and(|at| at <= now_ms()) {
+            self.resume(scope).await?
         }
         Ok(())
     }
@@ -185,13 +200,7 @@ impl Host<'_> {
             None
         };
         if let Some(reason) = reason {
-            let key = scope.session_id.clone();
-            self.shared
-                .db
-                .run(move |db| db.block_session(&key, epoch, reason))
-                .await?;
-            self.shared.refresh_all();
-            bail!("Pi submission conflict ({reason})")
+            return self.isolate(scope, reason).await;
         }
         let sub = if absent {
             if inspect["busy"] == true {

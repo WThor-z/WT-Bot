@@ -58,6 +58,7 @@ function validBody(method: string, body: unknown): boolean {
   switch (method) {
     case "ping":
     case "shutdown":
+    case "isolate":
     case "prepareClose":
     case "resume":
       return body === null

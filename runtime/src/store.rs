@@ -20,6 +20,10 @@ const MAX_PER_DEVICE: i64 = 1024;
 const MAX_PER_SESSION: i64 = 256;
 const MAX_SAFE_INTEGER: i64 = (1 << 53) - 1;
 
+#[derive(Debug, thiserror::Error)]
+#[error("conflicting terminal result")]
+pub struct TerminalConflict;
+
 pub struct Store {
     conn: Connection,
 }

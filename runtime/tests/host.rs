@@ -53,9 +53,13 @@ impl Desktop {
     fn start(&mut self) {
         self.start_with(self.cli());
     }
-    fn start_with(&mut self, mut cmd: Command) {
+    fn start_with(&mut self, cmd: Command) {
+        self.start_service(cmd, &[]);
+    }
+    fn start_service(&mut self, mut cmd: Command, args: &[&str]) {
         let mut child = cmd
             .args(["serve", "--idle-seconds", "1"])
+            .args(args)
             .stdin(Stdio::null())
             .spawn()
             .unwrap();
@@ -239,6 +243,30 @@ fn multiple_chats_stream_stop_and_queue() {
         assert_eq!(w["botId"], bot);
         assert_eq!(w["reply"]["text"], "收到：hello");
     }
+    d.stop();
+}
+
+#[test]
+#[ignore = "build worker with npm ci and npm run build first"]
+fn inspect_error_isolates_one_store_while_another_reply_continues() {
+    let mut d = Desktop::new();
+    d.start_service(d.cli(), &["--worker", "tests/fixtures/inspect-error.mjs"]);
+    d.create("healthy");
+    d.create("broken");
+    let text = "keep going ".repeat(4);
+    let good = d.send("healthy", &text);
+    wait_for(|| d.ok(&["get", &good])["state"] == "admitted");
+    let pid = d.ok(&["status"])["workerPid"].as_u64().unwrap();
+    let bad = d.send("broken", "test");
+    wait_for(|| d.ok(&["get", &bad])["blockedReason"] == "storage_error");
+    assert_eq!(d.done(&good)["reply"]["text"], format!("收到：{text}"));
+    assert_eq!(d.ok(&["status"])["workerPid"], pid);
+    assert_eq!(d.ok(&["status"])["openSessions"], 1);
+    d.stop();
+    d.start();
+    d.ok(&["retry", "broken"]);
+    assert_eq!(d.done(&bad)["reply"]["text"], "收到：test");
+    assert_eq!(d.ok(&["history", "broken"]).as_array().unwrap().len(), 1);
     d.stop();
 }
 
