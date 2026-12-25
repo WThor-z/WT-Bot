@@ -1,6 +1,7 @@
 //! WT-Bot's local desktop runtime.
 
 pub mod mobile;
+pub mod relay;
 pub mod store;
 pub mod worker;
 

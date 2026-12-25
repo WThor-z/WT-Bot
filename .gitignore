@@ -29,6 +29,9 @@ local.properties
 *.pfx
 *.pem
 relay.der
+relay.json
+relay.pending
+.enroll-*
 desktop.env
 models.json
 auth.json

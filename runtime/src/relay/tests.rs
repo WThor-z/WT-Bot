@@ -2,6 +2,7 @@
 // an Android SDK, a listening desktop TCP socket or a model provider.
 use super::*;
 use crate::db::Db;
+use tokio::net::TcpListener;
 use wtbot_runtime::mobile::Mobile;
 
 #[test]
@@ -75,8 +76,7 @@ async fn exercise_relay() -> Result<()> {
         Ok(tokio::spawn(gateway::run(
             listener,
             Some(acceptor(&dir)?),
-            dir.clone(),
-            keys::routes(&dir)?,
+            Arc::new(FileRoutes(dir.clone())),
         )))
     };
     let hub = start(listener)?;
@@ -201,46 +201,6 @@ async fn exercise_relay() -> Result<()> {
     Ok(())
 }
 
-#[test]
-fn registration_files_are_scoped_and_never_overwritten() -> Result<()> {
-    use std::os::unix::fs::{PermissionsExt, symlink};
-    let root = tempfile::tempdir()?;
-    let dir = root.path().join("gateway");
-    initialize(&dir, "localhost".into())?;
-    let default = keys::routes(&dir)?;
-    assert_eq!(default.len(), 1);
-    for bad in [
-        "",
-        ".",
-        "../other",
-        "a/b",
-        "name.key",
-        "default",
-        &"x".repeat(49),
-    ] {
-        assert!(keys::add(&dir, bad).is_err());
-    }
-    keys::add(&dir, "lab-2")?;
-    let both = keys::routes(&dir)?;
-    assert_eq!(both.len(), 2);
-    assert!(keys::add(&dir, "lab-2").is_err());
-    assert!(keys::routes(&dir)? == both);
-    let file = dir.join("desktops/lab-2.key");
-    assert_eq!(fs::metadata(&file)?.mode() & 0o777, 0o600);
-    fs::set_permissions(&file, fs::Permissions::from_mode(0o644))?;
-    assert!(keys::routes(&dir)? == default);
-    keys::revoke(&dir, "lab-2")?;
-    symlink(dir.join("desktop.key"), &file)?;
-    assert!(keys::add(&dir, "lab-2").is_err());
-    keys::revoke(&dir, "lab-2")?;
-    keys::add(&dir, "lab-2")?;
-    assert!(keys::routes(&dir)? != both);
-    keys::revoke(&dir, "default")?;
-    assert!(keys::routes(&dir)?.is_disjoint(&default));
-    assert!(keys::revoke(&dir, "default").is_err());
-    Ok(())
-}
-
 async fn register(endpoint: &Desktop) -> Result<Socket> {
     endpoint
         .open(Frame::Register {
@@ -292,14 +252,14 @@ async fn shared_relay_isolates_tickets_capacity_replacement_and_live_revocation(
         let hub = tokio::spawn(gateway::run(
             listener,
             Some(acceptor(&dir)?),
-            dir.clone(),
-            keys::routes(&dir)?,
+            Arc::new(FileRoutes(dir.clone())),
         ));
         let desktop =
             |file: &str| Desktop::new(&endpoint, &dir.join(file), Some(dir.join("relay.der")));
         let a = desktop("desktop.key")?;
         let mut first = register(&a).await?;
-        keys::add(&dir, "second")?;
+        private_dir(&dir.join("desktops"))?;
+        save(&dir, "desktops/second.key", secret().as_bytes())?;
         let b = desktop("desktops/second.key")?;
         let mut second = loop {
             if let Ok(ws) = register(&b).await {
@@ -353,7 +313,7 @@ async fn shared_relay_isolates_tickets_capacity_replacement_and_live_revocation(
         assert_eq!(host.next().await.unwrap()?.into_data().as_ref(), &[17]);
 
         let (ticket, next) = pending(&a, &mut replacement).await?;
-        keys::revoke(&dir, "second")?;
+        fs::remove_file(dir.join("desktops/second.key"))?;
         assert!(!matches!(client.next().await, Some(Ok(Message::Binary(_)))));
         assert!(register(&b).await.is_err());
         let mut host_a = a

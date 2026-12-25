@@ -1,7 +1,7 @@
 //! Linux desktop entry point. The control socket lives inside the locked data directory.
 use std::{
     env, fs,
-    os::unix::fs::{DirBuilderExt, FileTypeExt, MetadataExt, OpenOptionsExt, PermissionsExt},
+    os::unix::fs::{FileTypeExt, OpenOptionsExt, PermissionsExt},
     path::{Path, PathBuf},
     time::Duration,
 };
@@ -12,12 +12,13 @@ use tokio::{
     net::{TcpListener, UnixListener},
     signal::unix::{SignalKind, signal},
 };
-use wtbot_runtime::{store, worker};
+use wtbot_runtime::{relay, relay::private_dir, store, worker};
 
 mod client;
 mod db;
+#[path = "relay/desktop.rs"]
+mod desktop;
 mod host;
-mod relay;
 
 use client::{Command, SOCKET, Shared};
 use host::Host;
@@ -42,22 +43,11 @@ enum Action {
         #[arg(long)]
         host: String,
     },
-    /// Issue a unique registration key for a new desktop without printing the secret.
-    RelayAdd {
+    /// Read a one-time relay invitation from stdin and save this desktop's private profile.
+    RelayEnroll {
+        /// Explicitly switch from a previously enrolled relay.
         #[arg(long)]
-        dir: PathBuf,
-        name: String,
-    },
-    /// List provisioned desktop names, never their keys or routes.
-    RelayList {
-        #[arg(long)]
-        dir: PathBuf,
-    },
-    /// Delete one registration key and disconnect its relay channels on reload.
-    RelayRevoke {
-        #[arg(long)]
-        dir: PathBuf,
-        name: String,
+        replace: bool,
     },
     /// Run the shared WebSocket relay without opening any chat storage.
     Relay {
@@ -77,7 +67,7 @@ enum Action {
         /// Outbound relay endpoint (wss://host:port/path). Works without --listen.
         #[arg(long, requires = "relay_key_file")]
         relay: Option<String>,
-        /// Private desktop key from relay-init or relay-add.
+        /// Private key for an explicitly configured self-hosted relay.
         #[arg(long, requires = "relay")]
         relay_key_file: Option<PathBuf>,
         /// Pin the self-hosted relay.der. Omit for a publicly trusted WSS endpoint.
@@ -97,27 +87,13 @@ enum Action {
     Control(Command),
 }
 
-fn private_dir(path: &Path) -> Result<()> {
-    fs::DirBuilder::new()
-        .mode(0o700)
-        .recursive(true)
-        .create(path)?;
-    let meta = fs::symlink_metadata(path)?;
-    // SAFETY: geteuid takes no arguments and has no preconditions.
-    ensure!(
-        meta.is_dir() && meta.uid() == unsafe { libc::geteuid() } && meta.mode() & 0o077 == 0,
-        "use a private directory owned by this account (mode 0700)"
-    );
-    Ok(())
-}
-
 async fn serve(
     dir: &Path,
     node: PathBuf,
     worker: PathBuf,
     idle: Duration,
     listen: Option<std::net::SocketAddr>,
-    relay: Option<std::sync::Arc<relay::Desktop>>,
+    relay: Option<std::sync::Arc<desktop::Desktop>>,
 ) -> Result<()> {
     private_dir(dir)?;
     let dir = dir.canonicalize()?;
@@ -267,20 +243,11 @@ async fn main() -> Result<()> {
         .unwrap_or_default();
     ensure!(
         !dir.as_os_str().is_empty()
-            || matches!(
-                &cli.action,
-                Action::Relay { .. }
-                    | Action::RelayInit { .. }
-                    | Action::RelayAdd { .. }
-                    | Action::RelayList { .. }
-                    | Action::RelayRevoke { .. }
-            ),
+            || matches!(&cli.action, Action::Relay { .. } | Action::RelayInit { .. }),
         "provide --data-dir"
     );
     match cli.action {
-        Action::RelayAdd { dir, name } => relay::keys::add(&dir, &name),
-        Action::RelayList { dir } => relay::keys::list(&dir),
-        Action::RelayRevoke { dir, name } => relay::keys::revoke(&dir, &name),
+        Action::RelayEnroll { replace } => desktop::enroll(&dir, replace).await,
         Action::RelayInit { dir, host } => relay::initialize(&dir, host),
         Action::Relay {
             dir,
@@ -303,8 +270,8 @@ async fn main() -> Result<()> {
                 Duration::from_secs(idle_seconds),
                 listen,
                 match (relay, relay_key_file) {
-                    (Some(url), Some(key)) => Some(relay::Desktop::new(&url, &key, relay_cert)?),
-                    (None, None) => None,
+                    (Some(url), Some(key)) => Some(desktop::Desktop::new(&url, &key, relay_cert)?),
+                    (None, None) => desktop::profile(&dir)?,
                     _ => anyhow::bail!("--relay requires --relay-key-file"),
                 },
             )

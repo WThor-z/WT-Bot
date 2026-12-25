@@ -1,7 +1,26 @@
 //! Outbound desktop connection. Reconnecting the control socket does not
 //! replace the device registry, restart the worker, or replay mobile requests.
-use super::*;
+use anyhow::{Context, Result, bail, ensure};
+use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
+use futures_util::{SinkExt, StreamExt};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+    sync::Arc,
+    time::Duration,
+};
+use tokio::{net::TcpStream, time::timeout};
+use tokio_rustls::{
+    TlsConnector,
+    rustls::{self, pki_types::ServerName},
+};
+use tokio_tungstenite::tungstenite::{Message, http::Uri};
+use wtbot_runtime::relay::*;
+use zeroize::Zeroizing;
+#[path = "enrollment.rs"]
+mod enrollment;
 use crate::client::Shared;
+pub(crate) use enrollment::{enroll, profile};
 #[cfg(test)]
 #[path = "tests.rs"]
 mod tests;
@@ -22,21 +41,27 @@ pub(crate) struct Desktop {
     tls: TlsConnector,
     cert: Option<String>,
     state: AtomicU8,
+    enrolled: bool,
 }
 
 impl Desktop {
     pub(crate) fn new(url: &str, path: &Path, cert: Option<PathBuf>) -> Result<Arc<Self>> {
-        let uri = url.parse::<Uri>().context("invalid relay URL")?;
-        let authority = uri.authority().context("relay authority missing")?;
-        ensure!(
-            url.starts_with("wss://")
-                && url.len() <= 512
-                && !url.contains(['#', '?', '\\'])
-                && !authority.as_str().contains('@')
-                && uri.scheme_str() == Some("wss")
-                && uri.query().is_none(),
-            "expected wss://HOST[:PORT]/path without credentials or query"
-        );
+        Self::connect_to(
+            url,
+            desktop_key(path)?,
+            cert.map(fs::read).transpose()?,
+            false,
+        )
+    }
+
+    fn connect_to(
+        url: &str,
+        key: Zeroizing<String>,
+        cert: Option<Vec<u8>>,
+        enrolled: bool,
+    ) -> Result<Arc<Self>> {
+        let uri = endpoint(url)?;
+        let authority = uri.authority().unwrap();
         let host = authority.host().trim_matches(['[', ']']).to_owned();
         ServerName::try_from(host.as_str()).context("invalid relay host")?;
         let port = if authority.host() == authority.as_str() {
@@ -46,8 +71,7 @@ impl Desktop {
         };
         ensure!(port > 0, "invalid relay port");
         let mut roots = rustls::RootCertStore::empty();
-        let cert = if let Some(file) = cert {
-            let bytes = fs::read(file)?;
+        let cert = if let Some(bytes) = cert {
             let pin = fingerprint(&bytes);
             roots.add(bytes.into()).context("expected relay.der")?;
             Some(pin)
@@ -65,7 +89,8 @@ impl Desktop {
             uri,
             host,
             port,
-            key: desktop_key(path)?,
+            key,
+            enrolled,
             tls: TlsConnector::from(Arc::new(settings)),
             cert,
             state: AtomicU8::new(0),
@@ -87,7 +112,7 @@ impl Desktop {
             3 => "denied",
             _ => "connecting",
         };
-        json!({"state":state,"url":self.uri.to_string()})
+        json!({"state":state,"url":self.uri.to_string(),"enrolled":self.enrolled})
     }
 
     async fn open(&self, hello: Frame) -> Result<Socket> {

@@ -68,6 +68,7 @@ QVariantMap status() {
     auto result = data.toVariantMap();
     const auto relay = data.value("relay").toObject().value("state").toString();
     result["route"] = relay;
+    result["enrolled"] = data.value("relay").toObject().value("enrolled").toBool();
     result.remove("relay");
     const auto address = data.value("listen").toString().section(':', 0, -2);
     if (!address.isEmpty() && address != "0.0.0.0" && !address.startsWith("127.") && !address.contains(':'))
@@ -210,4 +211,56 @@ void Backend::openApk() {
         error = tr("Cannot open the APK folder. Check the installation.");
         emit changed();
     }
+}
+
+QString Backend::relayEndpoint(const QString &code) const {
+    const auto value = code.trimmed().toUtf8();
+    if (!value.startsWith("wtrelay1.") || value.size() > 8192) return {};
+    const auto raw = QByteArray::fromBase64(value.mid(9), QByteArray::Base64UrlEncoding |
+                                                       QByteArray::AbortOnBase64DecodingErrors);
+    const auto json = QJsonDocument::fromJson(raw).object();
+    const auto address = json["url"].toString();
+    const QUrl url(address, QUrl::StrictMode);
+    if (!url.isValid() || url.scheme() != "wss" || url.host().isEmpty() || url.hasQuery() ||
+        url.hasFragment() || !url.userInfo().isEmpty() || address.size() > 512 ||
+        json["invite"].toString().size() != 43) return {};
+    return address;
+}
+
+void Backend::enroll(const QString &code) {
+    if (busy || info.isEmpty() || info.value("activeWork").toInt() ||
+        (!info.value("route").toString().isEmpty() && !info.value("enrolled").toBool()) ||
+        relayEndpoint(code).isEmpty()) return;
+    ++generation;
+    const bool replace = info.value("enrolled").toBool();
+    busy = true;
+    error.clear();
+    hideInvite();
+    async(this, [payload = code.trimmed().toUtf8(), replace]() -> QString {
+        QProcess child;
+        QStringList args{"relay-enroll"};
+        if (replace) args << "--replace";
+        child.start(QCoreApplication::applicationDirPath() + "/wtbot-runtime", args);
+        if (!child.waitForStarted(3000)) return tr("Cannot start the enrollment client.");
+        child.write(payload);
+        child.write("\n");
+        child.closeWriteChannel();
+        if (!child.waitForFinished(16000) || child.exitStatus() != QProcess::NormalExit ||
+            child.exitCode() != 0) {
+            if (child.readAllStandardError().contains("relay denied"))
+                return tr("Invitation expired, revoked or already used.");
+            return tr("Registration failed. Check the invitation and network, then retry.");
+        }
+        QProcess service;
+        service.start("systemctl", {"--user", "restart", "wtbot-runtime.service"});
+        if (!service.waitForFinished(40000) || service.exitStatus() != QProcess::NormalExit ||
+            service.exitCode() != 0) return tr("Saved. Restart the desktop service to connect.");
+        return {};
+    }, [this](const QString &message) {
+        busy = false;
+        error = message;
+        if (error.isEmpty()) info.clear();
+        emit changed();
+        refresh();
+    });
 }

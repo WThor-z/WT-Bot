@@ -36,5 +36,17 @@
   "Space    Generate or hide code\nCtrl+R    Refresh\nQ    Close window\n?    Shortcuts": "空格    生成或隐藏配对码\nCtrl+R    刷新状态\nQ    关闭窗口\n?    快捷键",
   "Cannot open the APK folder. Check the installation.": "无法打开安装包目录，请检查安装文件。",
   "Could not create an invitation. Check the connection.": "生成配对码失败，请检查连接。",
-  "Could not control the service. Check the user service log.": "无法操作桌面服务，请检查 wtbot-runtime.service 用户服务日志。"
+  "Could not control the service. Check the user service log.": "无法操作桌面服务，请检查 wtbot-runtime.service 用户服务日志。",
+  "Change relay": "更换中继",
+  "Join relay": "接入中继",
+  "Relay invitation": "中继邀请码",
+  "Paste an invitation from a trusted operator. Check the address before connecting.": "请粘贴可信管理员发来的邀请码，核对中继地址后再连接。",
+  "Invalid relay invitation": "无法识别中继邀请码，请检查是否复制完整。",
+  "This replaces the relay and restarts the service. Update remote access or pair phones again.": "将替换原来的中继并重启服务。请在手机上更新远程访问或重新配对。",
+  "The service will restart. Pair your phone once connected.": "注册成功后会重启桌面服务。连接成功后即可用手机扫码配对。",
+  "Connect and restart": "接入并重启服务",
+  "Cannot start the enrollment client.": "无法启动注册程序，请检查安装文件。",
+  "Invitation expired, revoked or already used.": "邀请码已失效或已被使用，请联系管理员。",
+  "Registration failed. Check the invitation and network, then retry.": "注册失败，请检查邀请码和网络后重试。",
+  "Saved. Restart the desktop service to connect.": "注册信息已保存，请重启桌面服务以连接中继。"
 }

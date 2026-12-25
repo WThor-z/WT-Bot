@@ -42,9 +42,7 @@ bot=./target/release/wtbot-runtime
 | --- | --- |
 | `relay-init --dir DIR --host HOST` | 在中继服务器生成独立的证书和桌面注册密钥，要求使用新的私有目录 |
 | `relay --dir DIR --bind IP:PORT` | 单独运行[共享中继](../docs/runtime/relay.md)，无需 Node 或模型凭据。可选的 `--behind-proxy` 只支持回环监听 |
-| `relay-add --dir DIR NAME` | 在服务器为一台新电脑签发独立密钥，拒绝覆盖 |
-| `relay-list --dir DIR` | 仅列出本地登记名称及文件有效性，不显示密钥或在线状态 |
-| `relay-revoke --dir DIR NAME` | 删除指定注册密钥，运行中的中继下次刷新时断开这一台的通道 |
+| `relay-enroll [--replace]` | 从标准输入读取[中继邀请码](../docs/runtime/relay.md#收到中继邀请码)，为本机注册。重启服务后生效 |
 | `serve --relay URL --relay-key-file FILE [--relay-cert DER]` | 电脑向中继发起 WSS 连接。使用自签证书时指定 `relay.der`，可与直连共用。用 `status` 检查 `relay.state` |
 | `pair [--host HOST] [--relay] [--qr] [--manage-bots]` | 至少选择一条已启用的路径。可同时写入直连地址和备用中继，可选终端二维码与管理授权 |
 | `devices`、`revoke DEVICE_ID` | 查看配对设备、撤销指定设备权限 |

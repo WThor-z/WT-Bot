@@ -171,7 +171,7 @@ pub(crate) struct Shared {
     pub db: Db,
     mobile: Option<Mobile>,
     listen_addr: Option<std::net::SocketAddr>,
-    relay: Option<Arc<crate::relay::Desktop>>,
+    relay: Option<Arc<crate::desktop::Desktop>>,
     revisions: watch::Sender<()>,
     // Only the foreground scheduler can be waiting to write a submit.
     dispatch: watch::Sender<Option<String>>,
@@ -211,7 +211,7 @@ impl Shared {
         db: Db,
         mobile: Option<Mobile>,
         listen_addr: Option<std::net::SocketAddr>,
-        relay: Option<Arc<crate::relay::Desktop>>,
+        relay: Option<Arc<crate::desktop::Desktop>>,
     ) -> Self {
         Self {
             db,

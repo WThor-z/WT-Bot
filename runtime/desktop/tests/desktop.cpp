@@ -52,7 +52,7 @@ private slots:
         QVERIFY(QDir().mkpath(data));
         QLocalServer server;
         QVERIFY(server.listen(data + "/runtime.sock"));
-        bool paired = false;
+        bool paired = false, connected = false;
         QJsonObject invitation;
         connect(&server, &QLocalServer::newConnection, this, [&] {
             auto s = server.nextPendingConnection();
@@ -65,7 +65,7 @@ private slots:
                 QJsonValue reply;
                 const auto action = cmd["command"].toString();
                 if (action == "status") reply = QJsonObject{{"activeWork", 0}, {"workerPid", QJsonValue::Null},
-                    {"relay", QJsonObject{{"state", "online"}}}};
+                    {"relay", connected ? QJsonObject{{"state", "online"}, {"enrolled",true}} : QJsonObject{}}};
                 if (action == "models") reply = QJsonArray{QJsonObject{{"modelId", "example-chat-model"}}};
                 if (action == "devices") reply = paired ? QJsonArray{QJsonObject{}} : QJsonArray{};
                 if (action == "pair") {
@@ -92,12 +92,42 @@ private slots:
         auto pair = window->findChild<QQuickItem *>("pair");
         QVERIFY(pair);
         backend.refresh();
-        QTRY_VERIFY(pair->isEnabled());
         auto save = [&](QString name) {
             QTest::qWait(160);
             const auto path = qEnvironmentVariable("WTBOT_CAPTURE_DIR");
             if (!path.isEmpty()) QVERIFY(window->grabWindow().save(path + "/" + name + ".png"));
         };
+        auto join = window->findChild<QQuickItem *>("enroll");
+        auto input = window->findChild<QQuickItem *>("relayCode");
+        auto submit = window->findChild<QQuickItem *>("redeem");
+        auto dialog = window->findChild<QObject *>("enrollDialog");
+        QVERIFY(join && input && submit && dialog);
+        QTRY_VERIFY(join->isVisible() && join->isEnabled());
+        QVERIFY(!pair->isEnabled());
+        QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier,
+            join->mapToScene(join->boundingRect().center()).toPoint());
+        QTRY_VERIFY(input->isVisible());
+        input->setProperty("text", "wtbot2.phone-pairing-only");
+        QVERIFY(!submit->isEnabled());
+        auto token = QJsonDocument(QJsonObject{{"url", "wss://example.org/relay"},
+            {"invite",QString(43,'a')}}).toJson(QJsonDocument::Compact);
+        auto code = "wtrelay1." + token.toBase64(QByteArray::Base64UrlEncoding | QByteArray::OmitTrailingEquals);
+        input->setProperty("text", QString::fromLatin1(code));
+        QCOMPARE(backend.relayEndpoint(code),QString("wss://example.org/relay"));
+        QTRY_VERIFY(submit->isEnabled());
+        save("enroll");
+        QTRY_VERIFY(dialog->property("opened").toBool());
+        QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier,
+            submit->mapToScene(submit->boundingRect().center()).toPoint());
+        QFile restart(QDir::homePath()+"/restart.args");
+        QTRY_VERIFY(restart.exists());
+        QTRY_VERIFY(!backend.property("busy").toBool());
+        QVERIFY(restart.open(QIODevice::ReadOnly));
+        QCOMPARE(restart.readAll().trimmed(), QByteArray("--user restart wtbot-runtime.service"));
+        QTRY_VERIFY(input->property("text").toString().isEmpty());
+        connected = true;
+        backend.refresh();
+        QTRY_VERIFY(pair->isEnabled());
         save("desktop");
         QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier,
             pair->mapToScene(pair->boundingRect().center()).toPoint());

@@ -12,4 +12,16 @@ export HOME="$tmp" QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software QT_QUICK_
 export XDG_DATA_HOME="$HOME/test-data"
 mkdir -p "$HOME/.config/omarchy"
 printf 'zh-CN\n' > "$HOME/.config/omarchy/language"
-./desktop-tests
+cp ./desktop-tests "$tmp/"
+cat > "$tmp/wtbot-runtime" <<'EOF'
+#!/bin/sh
+[ "$#" = 1 ] && [ "$1" = relay-enroll ] || exit 1
+read -r code
+case "$code" in wtrelay1.*) exit 0;; *) exit 1;; esac
+EOF
+cat > "$tmp/systemctl" <<'EOF'
+#!/bin/sh
+echo "$@" > "$HOME/restart.args"
+EOF
+chmod 700 "$tmp/wtbot-runtime" "$tmp/systemctl"
+PATH="$tmp:$PATH" "$tmp/desktop-tests"

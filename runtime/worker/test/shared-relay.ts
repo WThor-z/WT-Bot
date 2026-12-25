@@ -2,8 +2,8 @@
 // Run from runtime/ with node worker/test/shared-relay.ts after a release build.
 import assert from "node:assert/strict"
 import { execFile, spawn, type ChildProcess } from "node:child_process"
-import { randomUUID } from "node:crypto"
-import { existsSync, mkdtempSync, rmSync } from "node:fs"
+import { randomUUID, randomBytes } from "node:crypto"
+import { existsSync, mkdtempSync, rmSync, mkdirSync, writeFileSync, unlinkSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { setTimeout as sleep } from "node:timers/promises"
@@ -19,7 +19,7 @@ const relay = new TestRelay(binary, root)
 const hosts: ChildProcess[] = []
 const run = async (...args: string[]) =>
   (await promisify(execFile)(binary, args, { env, timeout: 10000 })).stdout.trim()
-const admin = (op: string, ...args: string[]) => run("relay-" + op, "--dir", relay.dir, ...args)
+
 
 async function start(name: string, file: string) {
   const data = join(root, name)
@@ -54,8 +54,10 @@ async function send(phone: Awaited<ReturnType<typeof start>>, text: string) {
 try {
   await relay.start()
   const a = await start("first", "desktop.key")
-  await admin("add", "second")
-  assert.equal(await admin("list"), "default\tenabled\nsecond\tenabled")
+  // Compatibility with self-hosted 0.6.1 registration files.
+  mkdirSync(join(relay.dir,"desktops"),{mode:0o700})
+  const key = join(relay.dir, "desktops/second.key")
+  writeFileSync(key,randomBytes(32).toString("base64url"), { mode:0o600, flag:"wx" })
   const b = await start("second", "desktops/second.key")
   const [first, second] = await Promise.all([send(a, "one"), send(b, "two")])
   assert.notEqual(first, second)
@@ -65,11 +67,10 @@ try {
   await Promise.all([a.wait("online"), b.wait("online")])
   assert.deepEqual((await a.request(history)).map((w: {workId:string}) => w.workId), [first])
   assert.deepEqual((await b.request(history)).map((w: {workId:string}) => w.workId), [second])
-  await admin("revoke", "second")
+  unlinkSync(key)
   await b.wait("denied")
   await assert.rejects(b.request(history))
   assert.equal((await a.request(history))[0].workId, first)
-  assert.equal(await admin("list"), "default\tenabled")
   console.log("Two desktops, same bot and request IDs, separate replies and histories. Restart and selective revocation passed.")
 } finally {
   await Promise.all([...hosts.map(stop), stop(relay.process)])

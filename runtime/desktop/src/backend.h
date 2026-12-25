@@ -27,6 +27,8 @@ public:
     Q_INVOKABLE void setRunning(bool start);
     Q_INVOKABLE void refresh();
     Q_INVOKABLE void pair(bool manage);
+    Q_INVOKABLE QString relayEndpoint(const QString &code) const;
+    Q_INVOKABLE void enroll(const QString &code);
     Q_INVOKABLE void copyInvite();
     Q_INVOKABLE void hideInvite();
     Q_INVOKABLE void openApk();

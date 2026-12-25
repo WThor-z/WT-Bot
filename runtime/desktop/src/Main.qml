@@ -20,6 +20,8 @@ ApplicationWindow {
     readonly property var runtimeInfo: backend.info
     readonly property bool online: win.runtimeInfo.activeWork !== undefined
     readonly property bool ready: online && (win.runtimeInfo.route === "online" || !!win.runtimeInfo.host)
+    readonly property bool canEnroll: online && !backend.busy && !runtimeInfo.activeWork &&
+        (!runtimeInfo.route || !!runtimeInfo.enrolled)
     readonly property bool pairing: backend.qr.length > 0
     readonly property color bright: "#eef2fa"
     readonly property color muted: "#a8b3c8"
@@ -120,13 +122,24 @@ ApplicationWindow {
                 Layout.preferredWidth: 346
                 Layout.fillHeight: true
                 spacing: 12
-                Stat {
-                    label: qsTr("Phone connection")
-                    value: !win.online ? "—" : win.runtimeInfo.route === "online" ? qsTr("Public relay connected") :
-                        win.runtimeInfo.route === "denied" ? qsTr("Relay access denied") :
-                        win.runtimeInfo.host ? qsTr("LAN · %1").arg(win.runtimeInfo.host) :
-                        win.runtimeInfo.route ? qsTr("Reconnecting to relay…") : qsTr("Local only")
-                    ink: win.ready ? win.mint : win.muted
+                RowLayout {
+                    Layout.fillWidth: true
+                    spacing: 6
+                    Stat {
+                        label: qsTr("Phone connection")
+                        value: !win.online ? "—" : win.runtimeInfo.route === "online" ? qsTr("Public relay connected") :
+                            win.runtimeInfo.route === "denied" ? qsTr("Relay access denied") :
+                            win.runtimeInfo.host ? qsTr("LAN · %1").arg(win.runtimeInfo.host) :
+                            win.runtimeInfo.route ? qsTr("Reconnecting to relay…") : qsTr("Local only")
+                        ink: win.ready ? win.mint : win.muted
+                    }
+                    ActionButton {
+                        objectName: "enroll"
+                        visible: win.online && (!win.runtimeInfo.route || !!win.runtimeInfo.enrolled)
+                        text: win.runtimeInfo.enrolled ? qsTr("Change relay") : qsTr("Join relay")
+                        enabled: win.canEnroll
+                        onClicked: enrollDialog.open()
+                    }
                 }
                 Rule {}
                 Stat {
@@ -256,6 +269,69 @@ ApplicationWindow {
         }
     }
     Dialog {
+        id: enrollDialog
+        objectName: "enrollDialog"
+        implicitWidth: 495
+        modal: true
+        anchors.centerIn: parent
+        background: Rectangle { color: "#1c2331"; border.color: "#3a4559"; radius: 14 }
+        Overlay.modal: Rectangle { color: "#a0080d15" }
+        header: Caption {
+            text: qsTr("Relay invitation")
+            leftPadding: 24; topPadding: 21; bottomPadding: 8
+            font.pixelSize: 20; font.weight: Font.DemiBold
+        }
+        onOpened: relayCode.forceActiveFocus()
+        onClosed: relayCode.clear()
+        contentItem: ColumnLayout {
+            spacing: 12
+            Caption {
+                text: qsTr("Paste an invitation from a trusted operator. Check the address before connecting.")
+                Layout.fillWidth: true
+                wrapMode: Text.WordWrap
+            }
+            TextField {
+                id: relayCode
+                objectName: "relayCode"
+                placeholderText: "wtrelay1.…"
+                echoMode: TextInput.Password
+                maximumLength: 8193
+                Layout.fillWidth: true
+                Layout.preferredWidth: 420
+                selectByMouse: true
+            }
+            Caption {
+                id: endpoint
+                property string address: backend.relayEndpoint(relayCode.text)
+                text: address || (relayCode.text ? qsTr("Invalid relay invitation") : "")
+                color: address ? win.mint : "#ff9b9b"
+                Layout.fillWidth: true
+                Layout.maximumHeight: 86
+                wrapMode: Text.WrapAnywhere
+                clip: true
+            }
+            Caption {
+                text: win.runtimeInfo.enrolled ?
+                    qsTr("This replaces the relay and restarts the service. Update remote access or pair phones again.") :
+                    qsTr("The service will restart. Pair your phone once connected.")
+                color: win.muted
+                Layout.fillWidth: true
+                wrapMode: Text.WordWrap
+            }
+            RowLayout {
+                Layout.alignment: Qt.AlignRight
+                ActionButton { text: qsTr("Cancel"); onClicked: enrollDialog.close() }
+                ActionButton {
+                    objectName: "redeem"
+                    text: qsTr("Connect and restart")
+                    enabled: win.canEnroll && !!endpoint.address && endpoint.contentHeight <= 86
+                    primary: true
+                    onClicked: { backend.enroll(relayCode.text); enrollDialog.close() }
+                }
+            }
+        }
+    }
+    Dialog {
         id: stopDialog
         implicitWidth: 470
         modal: true
@@ -276,12 +352,12 @@ ApplicationWindow {
         title: qsTr("Shortcuts")
         contentItem: Caption { text: qsTr("Space    Generate or hide code\nCtrl+R    Refresh\nQ    Close window\n?    Shortcuts") }
     }
-    Shortcut { sequence: "?"; context: Qt.ApplicationShortcut; onActivated: help.open() }
-    Shortcut { sequence: "Q"; context: Qt.ApplicationShortcut; onActivated: win.close() }
+    Shortcut { enabled: !enrollDialog.visible; sequence: "?"; context: Qt.ApplicationShortcut; onActivated: help.open() }
+    Shortcut { enabled: !enrollDialog.visible; sequence: "Q"; context: Qt.ApplicationShortcut; onActivated: win.close() }
     Shortcut { sequence: "Ctrl+R"; context: Qt.ApplicationShortcut; onActivated: backend.refresh() }
     Shortcut {
         sequence: "Space"; context: Qt.ApplicationShortcut
-        enabled: !stopDialog.visible && !help.visible && !backend.busy
+        enabled: !enrollDialog.visible && !stopDialog.visible && !help.visible && !backend.busy
         onActivated: win.pairing ? backend.hideInvite() : win.ready ? backend.pair(manage.checked) : backend.refresh()
     }
 }

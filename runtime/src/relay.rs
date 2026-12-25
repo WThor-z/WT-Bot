@@ -16,11 +16,11 @@ use std::{
 };
 use tokio::{
     io::{AsyncRead, AsyncWrite},
-    net::{TcpListener, TcpStream},
+    net::TcpListener,
     time::timeout,
 };
 use tokio_rustls::{
-    TlsAcceptor, TlsConnector,
+    TlsAcceptor,
     rustls::{
         self,
         pki_types::{PrivatePkcs8KeyDer, ServerName},
@@ -32,23 +32,22 @@ use tokio_tungstenite::{
 };
 use zeroize::Zeroizing;
 
-mod desktop;
-mod gateway;
-pub(crate) mod keys;
-pub(crate) use desktop::Desktop;
+pub mod gateway;
+mod keys;
+pub use keys::FileRoutes;
 
-const HANDSHAKE: Duration = Duration::from_secs(10);
-const WRITE: Duration = Duration::from_secs(10);
-const HEARTBEAT: Duration = Duration::from_secs(15);
-const IDLE: Duration = Duration::from_secs(45);
-const CHUNK: usize = 16 * 1024;
+pub const HANDSHAKE: Duration = Duration::from_secs(10);
+pub const WRITE: Duration = Duration::from_secs(10);
+pub const HEARTBEAT: Duration = Duration::from_secs(15);
+pub const IDLE: Duration = Duration::from_secs(45);
+pub const CHUNK: usize = 16 * 1024;
 const CONTROL: usize = 2048;
 
-trait Transport: AsyncRead + AsyncWrite + Unpin + Send {}
+pub trait Transport: AsyncRead + AsyncWrite + Unpin + Send {}
 impl<T: AsyncRead + AsyncWrite + Unpin + Send> Transport for T {}
-type Socket = WebSocketStream<Box<dyn Transport>>;
+pub type Socket = WebSocketStream<Box<dyn Transport>>;
 
-fn config() -> WebSocketConfig {
+pub fn config() -> WebSocketConfig {
     WebSocketConfig::default()
         .read_buffer_size(8192)
         .write_buffer_size(0)
@@ -59,7 +58,8 @@ fn config() -> WebSocketConfig {
 
 #[derive(Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "camelCase", deny_unknown_fields)]
-enum Frame {
+pub enum Frame {
+    Enroll { invite: String, route: String },
     Register { key: String },
     Connect { route: String, access: String },
     Incoming { ticket: String, proof: String },
@@ -69,7 +69,7 @@ enum Frame {
     Error { code: String },
 }
 
-fn parse(msg: Message) -> Result<Frame> {
+pub fn parse(msg: Message) -> Result<Frame> {
     let Message::Text(json) = msg else {
         bail!("expected control frame")
     };
@@ -77,27 +77,27 @@ fn parse(msg: Message) -> Result<Frame> {
     serde_json::from_str(&json).map_err(|_| anyhow::anyhow!("invalid control frame"))
 }
 
-async fn send(ws: &mut Socket, msg: Message) -> Result<()> {
+pub async fn send(ws: &mut Socket, msg: Message) -> Result<()> {
     timeout(WRITE, ws.send(msg)).await??;
     Ok(())
 }
 
-async fn control(ws: &mut Socket, frame: Frame) -> Result<()> {
+pub async fn control(ws: &mut Socket, frame: Frame) -> Result<()> {
     send(ws, Message::Text(serde_json::to_string(&frame)?.into())).await
 }
 
-async fn read(ws: &mut Socket) -> Result<Frame> {
+pub async fn read(ws: &mut Socket) -> Result<Frame> {
     parse(ws.next().await.context("closed")??)
 }
 
-fn secret() -> String {
+pub fn secret() -> String {
     let mut buf = [0u8; 32];
     use aws_lc_rs::rand::{SecureRandom, SystemRandom};
     SystemRandom::new().fill(&mut buf).expect("OS randomness");
     URL_SAFE_NO_PAD.encode(buf)
 }
 
-fn fingerprint(data: &[u8]) -> String {
+pub fn fingerprint(data: &[u8]) -> String {
     digest(&SHA256, data)
         .as_ref()
         .iter()
@@ -105,11 +105,11 @@ fn fingerprint(data: &[u8]) -> String {
         .collect()
 }
 
-fn proof(data: &str) -> String {
+pub fn proof(data: &str) -> String {
     URL_SAFE_NO_PAD.encode(digest(&SHA256, data.as_bytes()))
 }
 
-fn save(dir: &Path, name: &str, bytes: &[u8]) -> Result<()> {
+pub fn save(dir: &Path, name: &str, bytes: &[u8]) -> Result<()> {
     let mut file = OpenOptions::new()
         .create_new(true)
         .write(true)
@@ -120,9 +120,9 @@ fn save(dir: &Path, name: &str, bytes: &[u8]) -> Result<()> {
     Ok(())
 }
 
-pub(crate) fn initialize(dir: &Path, host: String) -> Result<()> {
+pub fn generate_identity(dir: &Path, host: String) -> Result<()> {
     ServerName::try_from(host.as_str()).context("expected a DNS name or IP address")?;
-    crate::private_dir(dir)?;
+    private_dir(dir)?;
     ensure!(
         fs::read_dir(dir)?.next().is_none(),
         "choose a new, empty relay directory"
@@ -134,12 +134,17 @@ pub(crate) fn initialize(dir: &Path, host: String) -> Result<()> {
         &Zeroizing::new(identity.signing_key.serialize_der()),
     )?;
     save(dir, "relay.der", identity.cert.der().as_ref())?;
+    Ok(())
+}
+
+pub fn initialize(dir: &Path, host: String) -> Result<()> {
+    generate_identity(dir, host)?;
     save(dir, "desktop.key", secret().as_bytes())?;
     println!("Created relay.der, desktop.key and private tls.key in the relay directory.");
     Ok(())
 }
 
-fn read_key(path: &Path) -> Result<Zeroizing<Vec<u8>>> {
+pub fn read_key(path: &Path) -> Result<Zeroizing<Vec<u8>>> {
     let meta = fs::symlink_metadata(path)?;
     ensure!(
         meta.is_file() && meta.mode() & 0o077 == 0 && meta.len() <= 16384 && meta.nlink() == 1,
@@ -148,7 +153,7 @@ fn read_key(path: &Path) -> Result<Zeroizing<Vec<u8>>> {
     Ok(Zeroizing::new(fs::read(path)?))
 }
 
-fn desktop_key(path: &Path) -> Result<Zeroizing<String>> {
+pub fn desktop_key(path: &Path) -> Result<Zeroizing<String>> {
     let bytes = read_key(path)?;
     let text = std::str::from_utf8(&bytes)?.trim();
     ensure!(
@@ -158,7 +163,7 @@ fn desktop_key(path: &Path) -> Result<Zeroizing<String>> {
     Ok(Zeroizing::new(text.to_owned()))
 }
 
-fn acceptor(dir: &Path) -> Result<TlsAcceptor> {
+pub fn acceptor(dir: &Path) -> Result<TlsAcceptor> {
     let cert = fs::read(dir.join("relay.der"))?;
     let pk = read_key(&dir.join("tls.key"))?;
     let settings = rustls::ServerConfig::builder_with_provider(Arc::new(
@@ -173,9 +178,12 @@ fn acceptor(dir: &Path) -> Result<TlsAcceptor> {
     Ok(TlsAcceptor::from(Arc::new(settings)))
 }
 
-pub(crate) async fn serve(dir: PathBuf, bind: SocketAddr, behind_proxy: bool) -> Result<()> {
-    crate::private_dir(&dir)?;
-    let routes = keys::routes(&dir)?;
+pub async fn serve(dir: PathBuf, bind: SocketAddr, behind_proxy: bool) -> Result<()> {
+    private_dir(&dir)?;
+    ensure!(
+        dir.join("desktop.key").exists() || dir.join("desktops").is_dir(),
+        "run relay-init first"
+    );
     let tls = if behind_proxy {
         ensure!(
             bind.ip().is_loopback(),
@@ -187,5 +195,81 @@ pub(crate) async fn serve(dir: PathBuf, bind: SocketAddr, behind_proxy: bool) ->
     };
     let listener = TcpListener::bind(bind).await?;
     println!("relay listening on {}", listener.local_addr()?);
-    gateway::run(listener, tls, dir, routes).await
+    gateway::run(listener, tls, Arc::new(FileRoutes(dir))).await
+}
+
+pub fn private_dir(path: &Path) -> Result<()> {
+    use std::{
+        fs,
+        os::unix::fs::{DirBuilderExt, MetadataExt},
+    };
+    fs::DirBuilder::new()
+        .mode(0o700)
+        .recursive(true)
+        .create(path)?;
+    let meta = fs::symlink_metadata(path)?;
+    // SAFETY: geteuid takes no arguments and has no preconditions.
+    ensure!(
+        meta.is_dir() && meta.uid() == unsafe { libc::geteuid() } && meta.mode() & 0o077 == 0,
+        "use a private directory owned by this account (mode 0700)"
+    );
+    Ok(())
+}
+
+pub fn endpoint(url: &str) -> Result<Uri> {
+    let uri = url.parse::<Uri>().context("invalid relay URL")?;
+    let authority = uri.authority().context("relay authority missing")?;
+    ensure!(
+        url.starts_with("wss://")
+            && url.len() <= 512
+            && !url.contains(['#', '?', '\\'])
+            && !authority.as_str().contains('@')
+            && uri.scheme_str() == Some("wss")
+            && uri.query().is_none(),
+        "expected wss://HOST[:PORT]/path without credentials or query"
+    );
+    let host = authority.host().trim_matches(['[', ']']).to_owned();
+    ServerName::try_from(host).context("invalid relay host")?;
+    ensure!(
+        authority.host() == authority.as_str() || authority.port_u16().is_some_and(|p| p > 0),
+        "invalid relay port"
+    );
+    Ok(uri)
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Invitation {
+    pub url: String,
+    pub cert: Option<String>,
+    pub invite: String,
+}
+
+impl Invitation {
+    pub fn encode(&self) -> Result<String> {
+        Ok(format!(
+            "wtrelay1.{}",
+            URL_SAFE_NO_PAD.encode(serde_json::to_vec(self)?)
+        ))
+    }
+
+    pub fn decode(input: &str) -> Result<Self> {
+        let text = input.trim();
+        ensure!(text.len() <= 8192, "invalid invitation");
+        let bytes = Zeroizing::new(
+            URL_SAFE_NO_PAD.decode(
+                text.strip_prefix("wtrelay1.")
+                    .context("invalid invitation")?,
+            )?,
+        );
+        let result: Self =
+            serde_json::from_slice(&bytes).map_err(|_| anyhow::anyhow!("invalid invitation"))?;
+        endpoint(&result.url)?;
+        ensure!(valid_token(&result.invite), "invalid invitation");
+        Ok(result)
+    }
+}
+
+pub fn valid_token(value: &str) -> bool {
+    value.len() == 43 && URL_SAFE_NO_PAD.decode(value).is_ok()
 }

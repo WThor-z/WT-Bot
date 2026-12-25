@@ -4,9 +4,13 @@ use super::*;
 use std::{
     collections::{HashMap, HashSet},
     net::IpAddr,
-    sync::Mutex,
+    sync::{
+        Mutex,
+        atomic::{AtomicU64, Ordering},
+    },
     time::Instant,
 };
+use tokio::net::TcpStream;
 use tokio::{
     sync::{Semaphore, mpsc, oneshot, watch},
     task::JoinSet,
@@ -20,12 +24,30 @@ const PER_IP: usize = 48;
 // Hold the accepting task's IP and socket slot for the full lifetime of a
 // joined socket, even though the phone task now drives both WebSockets.
 type Reply = std::result::Result<(Socket, oneshot::Sender<()>), &'static str>;
-struct Registry {
+struct Live {
     desktop: Option<mpsc::Sender<Frame>>,
     pending: HashMap<String, oneshot::Sender<Reply>>,
 }
+/// Deltas since the previous sample. No payloads or phone identities.
+pub struct Usage {
+    pub route: String,
+    pub online: bool,
+    pub channels: u64,
+    pub bytes: u64,
+}
+
+/// All blocking operations run off the async transport loop.
+pub trait Registry: Send + Sync + 'static {
+    fn refresh(&self, usage: &[Usage]) -> Result<HashSet<String>>;
+    fn enroll(&self, _invite: &str, _route: &str) -> Result<bool> {
+        Ok(false)
+    }
+}
+
 struct Gateway {
-    state: Mutex<Registry>,
+    channels: AtomicU64,
+    bytes: AtomicU64,
+    state: Mutex<Live>,
     phones: Semaphore,
     registrations: Semaphore,
 }
@@ -44,7 +66,9 @@ impl Directory {
             entries.entry(route).or_insert_with(|| {
                 (
                     Arc::new(Gateway {
-                        state: Mutex::new(Registry {
+                        channels: AtomicU64::new(0),
+                        bytes: AtomicU64::new(0),
+                        state: Mutex::new(Live {
                             desktop: None,
                             pending: HashMap::new(),
                         }),
@@ -85,12 +109,27 @@ impl Directory {
         }
     }
 
-    async fn reload(&self, dir: PathBuf) -> Result<()> {
+    fn usage(&self) -> Vec<Usage> {
+        self.0
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|(route, (gw, _))| Usage {
+                route: route.clone(),
+                online: gw.state.lock().unwrap().desktop.is_some(),
+                channels: gw.channels.swap(0, Ordering::Relaxed),
+                bytes: gw.bytes.swap(0, Ordering::Relaxed),
+            })
+            .collect()
+    }
+
+    async fn reload(&self, registry: Arc<dyn Registry>) -> Result<()> {
         let mut failed = false;
         loop {
             tokio::time::sleep(RELOAD).await;
-            let path = dir.clone();
-            let keys = tokio::task::spawn_blocking(move || keys::routes(&path)).await?;
+            let registry = registry.clone();
+            let usage = self.usage();
+            let keys = tokio::task::spawn_blocking(move || registry.refresh(&usage)).await?;
             if keys.is_err() && !failed {
                 eprintln!(
                     "Failed to reload desktop registrations. Disabling routes until recovery."
@@ -145,15 +184,63 @@ impl Admission {
     }
 }
 
-pub(super) async fn run(
+async fn enroll(
+    directory: &Directory,
+    ws: &mut Socket,
+    registry: Arc<dyn Registry>,
+    slots: Arc<Semaphore>,
+    invite: String,
+    route: String,
+) -> Result<()> {
+    let Ok(slot) = slots.try_acquire_owned() else {
+        return control(
+            ws,
+            Frame::Error {
+                code: "busy".into(),
+            },
+        )
+        .await;
+    };
+    let target = route.clone();
+    let accepted = valid_token(&invite)
+        && valid_token(&route)
+        && tokio::task::spawn_blocking(move || {
+            let _slot = slot;
+            registry.enroll(&invite, &route).unwrap_or(false)
+        })
+        .await?;
+    // Do not tell the desktop to restart until the regular refresh has
+    // installed the route. Never race a concurrent revocation by inserting it here.
+    if accepted {
+        timeout(Duration::from_secs(4), async {
+            while !directory.0.lock().unwrap().contains_key(&target) {
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+        })
+        .await?;
+    }
+    control(
+        ws,
+        if accepted {
+            Frame::Ready
+        } else {
+            Frame::Error {
+                code: "denied".into(),
+            }
+        },
+    )
+    .await
+}
+
+pub async fn run(
     listener: TcpListener,
     tls: Option<TlsAcceptor>,
-    dir: PathBuf,
-    routes: HashSet<String>,
+    registry: Arc<dyn Registry>,
 ) -> Result<()> {
     let hub = Arc::new(Directory::default());
-    hub.update(routes);
-    let reload = hub.reload(dir);
+    hub.update(registry.refresh(&[])?);
+    let slots = Arc::new(Semaphore::new(4));
+    let reload = hub.reload(registry.clone());
     tokio::pin!(reload);
     let mut tasks = JoinSet::<IpAddr>::new();
     let mut admission = Admission::default();
@@ -170,11 +257,16 @@ pub(super) async fn run(
                 let ip=addr.ip();
                 if tasks.len()>=MAX_SOCKETS || !admission.admit(ip,tls.is_none()){continue}
                 let (hub,tls)=(hub.clone(),tls.clone());
+                let (registry,slots)=(registry.clone(),slots.clone());
                 tasks.spawn(async move{
                     let _=tcp.set_nodelay(true);
                     // Never include a first frame, headers, key or ticket in logs.
-                    if let Ok(Ok((ws,hello)))=timeout(HANDSHAKE,handshake(tcp,tls)).await {
-                        let _=hub.dispatch(ws,hello).await;
+                    if let Ok(Ok((mut ws,hello)))=timeout(HANDSHAKE,handshake(tcp,tls)).await {
+                        if let Frame::Enroll { invite, route } = hello {
+                            let _=enroll(&hub,&mut ws,registry,slots,invite,route).await;
+                        } else {
+                            let _=hub.dispatch(ws,hello).await;
+                        }
                     }
                     ip
                 });
@@ -230,7 +322,8 @@ impl Gateway {
                     Err(code) => return control(&mut ws, Frame::Error { code: code.into() }).await,
                 };
                 control(&mut ws, Frame::Ready).await?;
-                forward(&mut ws, &mut host).await
+                self.channels.fetch_add(1, Ordering::Relaxed);
+                forward(&mut ws, &mut host, &self.bytes).await
             }
             _ => {
                 control(
@@ -318,7 +411,7 @@ impl Gateway {
 }
 
 // Each read is followed by a bounded write to the other peer. No store-and-forward queue.
-async fn forward(a: &mut Socket, b: &mut Socket) -> Result<()> {
+async fn forward(a: &mut Socket, b: &mut Socket, bytes: &AtomicU64) -> Result<()> {
     loop {
         let (msg, dest) = tokio::select! {
             msg=a.next()=>(msg,b as &mut Socket),
@@ -327,7 +420,9 @@ async fn forward(a: &mut Socket, b: &mut Socket) -> Result<()> {
         };
         match msg.context("closed")?? {
             Message::Binary(payload) if !payload.is_empty() => {
-                send(dest, Message::Binary(payload)).await?
+                let size = payload.len();
+                send(dest, Message::Binary(payload)).await?;
+                bytes.fetch_add(size as u64, Ordering::Relaxed);
             }
             Message::Ping(_) | Message::Pong(_) => {}
             _ => return Ok(()),
