@@ -12,8 +12,8 @@ android {
         manifestPlaceholders["appLabel"] = "@string/app_name"
         minSdk = 28
         targetSdk = 36
-        versionCode = 11
-        versionName = "0.6.3"
+        versionCode = 13
+        versionName = "0.6.4"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
     compileOptions {

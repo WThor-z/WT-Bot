@@ -17,6 +17,7 @@ import java.net.URI
 import java.nio.ByteBuffer
 import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
 import javax.net.ssl.SSLContext
 import javax.net.ssl.SSLEngine
 import javax.net.ssl.SSLEngineResult.HandshakeStatus
@@ -41,6 +42,7 @@ internal class RelayWire(private val route: RelayRoute) : Closeable {
     private val uri = URI(route.url)
     private val tcp = Socket()
     private val incoming = ArrayBlockingQueue<Event>(8)
+    private val terminal = AtomicReference<Event.Error?>()
     private sealed interface Event {
         data object Ready : Event
         class Bytes(val value: ByteBuffer) : Event
@@ -80,16 +82,20 @@ internal class RelayWire(private val route: RelayRoute) : Closeable {
     }
 
     private fun offer(event: Event) {
-        if (!tcp.isClosed && !incoming.offer(event, 10, TimeUnit.SECONDS)) close()
+        if (terminal.get() == null && !incoming.offer(event, 10, TimeUnit.SECONDS)) close()
     }
     private fun fail(code: String) {
-        if (!tcp.isClosed) {
-            offer(Event.Error(code))
-            runCatching { tcp.close() }
-        }
+        // The WebSocket writer may close the socket before onClose runs. Always
+        // wake the TLS reader, preserving any queued response and the first error.
+        val error = Event.Error(code)
+        if (!terminal.compareAndSet(null, error)) return
+        incoming.offer(error)
+        runCatching { tcp.close() }
     }
     private fun next(seconds: Long): Event {
-        val event = incoming.poll(seconds, TimeUnit.SECONDS) ?: throw SocketTimeoutException()
+        val end = terminal.get()
+        val event = if (end == null) incoming.poll(seconds, TimeUnit.SECONDS) ?: throw SocketTimeoutException()
+            else incoming.poll() ?: end // A full queue may not have had room for the sentinel.
         if (event is Event.Error) throw RemoteError(event.code)
         return event
     }
@@ -121,9 +127,9 @@ internal class RelayWire(private val route: RelayRoute) : Closeable {
     }
 
     override fun close() {
-        runCatching { tcp.close() }
+        fail("relay_error")
         incoming.clear()
-        incoming.offer(Event.Error("relay_error"))
+        incoming.offer(checkNotNull(terminal.get()))
     }
 }
 

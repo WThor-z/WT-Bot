@@ -1,4 +1,4 @@
-WT-Bot 0.6.3　Windows 10/11 x64
+WT-Bot 0.6.4　Windows 10/11 x64
 
 第一次使用
 

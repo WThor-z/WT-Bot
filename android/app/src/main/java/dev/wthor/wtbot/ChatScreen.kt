@@ -80,7 +80,7 @@ private fun ChatLayout(state: Workspace, chat: Conversation, compact: Boolean, s
                     val status = nav.model.desktop.status(chat.desktop.pin, state.offline, chat.contact)
                     val color = when (status) {
                         DesktopStatus.Connected -> Tint
-                        DesktopStatus.Connecting, DesktopStatus.Offline -> Muted
+                        DesktopStatus.Connecting, DesktopStatus.Reconnecting, DesktopStatus.Offline -> Muted
                         else -> Danger
                     }
                     Row(Modifier.clip(CircleShape).clickable { nav.go(Page.Desktop) }

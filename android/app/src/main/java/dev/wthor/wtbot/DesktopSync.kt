@@ -1,6 +1,10 @@
 package dev.wthor.wtbot
 
 import android.content.Context
+import android.net.ConnectivityManager
+import android.net.Network
+import android.os.Handler
+import android.os.Looper
 import android.util.Base64
 import androidx.compose.runtime.*
 import kotlinx.coroutines.*
@@ -11,7 +15,7 @@ import kotlinx.coroutines.selects.select
 import kotlinx.serialization.json.*
 
 internal enum class DesktopStatus(val label: String) {
-    Connected("已连接"), Connecting("连接中"), Offline("已离线"),
+    Connected("已连接"), Connecting("连接中"), Reconnecting("正在重连"), Offline("已离线"),
     Unpaired("未配对"), Revoked("授权失效"), Failed("连接异常"),
 }
 
@@ -24,8 +28,14 @@ internal class DesktopSync(private val model: ChatModel, context: Context) {
     val background = DesktopBackground(context, model)
     private var restored = false
     private var discovery: Job? = null
-    private val sessions = mutableMapOf<String, Job>()
-    private val interrupts = mutableMapOf<String, Channel<Unit>>()
+    private val connectivity = context.getSystemService(ConnectivityManager::class.java)
+    private var networkListener: ConnectivityManager.NetworkCallback? = null
+    private class Session {
+        lateinit var job: Job
+        val signal = Channel<Unit>(Channel.CONFLATED)
+        var probe = false
+    }
+    private val sessions = mutableMapOf<String, Session>()
     private val failures = mutableStateMapOf<String, String>()
     private val progress = mutableStateMapOf<String, LiveText>()
     private data class LiveText(val id: String, val epoch: Long, val seq: Long, val text: String)
@@ -122,7 +132,63 @@ internal class DesktopSync(private val model: ChatModel, context: Context) {
     fun foreground(value: Boolean) {
         visibleActivities.value += if (value) 1 else -1
         check(visibleActivities.value >= 0)
+        if (value && visibleActivities.value == 1) reconnect() else reconcile()
+    }
+
+    // Resume the existing outbox rather than cancelling an in-flight send or stop.
+    // A new read uses the durable cursor, even when the old socket never reported a loss.
+    private fun reconnect(failedOnly: Boolean = false) {
+        if (!busy && !paused && !revoked) {
+            if (!connected) {
+                discovery?.cancel()
+                discovery = null
+            }
+            for ((id, session) in sessions.toMap()) {
+                if (failedOnly && !failures.containsKey(id)) continue
+                session.probe = true
+                session.signal.trySend(Unit)
+            }
+        }
         reconcile()
+    }
+
+    fun retryIfNeeded() {
+        if (problem != null || failures.containsKey(model.current)) reconnect(failedOnly = true)
+    }
+
+    private fun observeNetwork() {
+        val manager = connectivity ?: return
+        if (networkListener != null) return
+        val initial = try { manager.activeNetwork } catch (_: SecurityException) { return }
+        val listener = object : ConnectivityManager.NetworkCallback() {
+            var current = initial
+            var blocked = false
+
+            override fun onLost(network: Network) {
+                if (current == network) current = null
+            }
+
+            override fun onAvailable(network: Network) {
+                if (networkListener !== this || current == network) return
+                current = network
+                blocked = false
+                device?.probeDirect()
+                reconnect()
+            }
+
+            override fun onBlockedStatusChanged(network: Network, blocked: Boolean) {
+                if (networkListener !== this || current != network) return
+                val resumed = this.blocked && !blocked
+                this.blocked = blocked
+                if (resumed) reconnect()
+            }
+        }
+        try {
+            manager.registerDefaultNetworkCallback(listener, Handler(Looper.getMainLooper()))
+            networkListener = listener
+        } catch (_: RuntimeException) {
+            // System callback quota exhausted. Timed retries and foreground recovery still work.
+        }
     }
 
     fun refresh() {
@@ -153,7 +219,8 @@ internal class DesktopSync(private val model: ChatModel, context: Context) {
         device?.pin != pin -> DesktopStatus.Unpaired
         revoked -> DesktopStatus.Revoked
         offline -> DesktopStatus.Offline
-        paused || problem != null || failures[contact] != null -> DesktopStatus.Failed
+        paused -> DesktopStatus.Failed
+        problem != null || failures[contact] != null -> DesktopStatus.Reconnecting
         !connected -> DesktopStatus.Connecting
         else -> DesktopStatus.Connected
     }
@@ -173,9 +240,10 @@ internal class DesktopSync(private val model: ChatModel, context: Context) {
         discovery?.cancel()
         discovery = null
         connected = false
-        sessions.values.forEach { it.cancel() }
+        networkListener?.let { connectivity?.unregisterNetworkCallback(it) }
+        networkListener = null
+        sessions.values.forEach { it.job.cancel() }
         sessions.clear()
-        interrupts.clear()
         failures.clear()
         progress.clear()
     }
@@ -290,27 +358,29 @@ internal class DesktopSync(private val model: ChatModel, context: Context) {
             return
         }
         if (busy) return
+        observeNetwork()
         if (!connected) {
             if (discovery?.isActive != true) discovery = discover(target)
             return
         }
+        // An independently cancelled read must not leave a dead entry occupying a slot.
+        sessions.entries.removeAll { it.value.job.isCompleted }
         for (id in sessions.keys - wanted) {
-            sessions.remove(id)?.cancel()
-            interrupts.remove(id)
+            sessions.remove(id)?.job?.cancel()
             progress.remove(id)
             failures.remove(id)
         }
         // A worker may immediately freeze an outgoing message and re-enter reconcile().
         val starting = (wanted - sessions.keys).map { id ->
-            val signal = Channel<Unit>(Channel.CONFLATED)
-            interrupts[id] = signal
-            scope.launch(start = CoroutineStart.LAZY) { sync(target, id, signal) }
-                .also { sessions[id] = it }
+            val session = Session()
+            session.job = scope.launch(start = CoroutineStart.LAZY) { sync(target, id, session) }
+            sessions[id] = session
+            session.job
         }
         starting.forEach { it.start() }
     }
 
-    fun wake(id: String) { interrupts[id]?.trySend(Unit) }
+    fun wake(id: String) { sessions[id]?.signal?.trySend(Unit) }
 
     fun stop(chat: Conversation) {
         model.update(chat.contact) { it.stopFrom(chat) }
@@ -320,7 +390,8 @@ internal class DesktopSync(private val model: ChatModel, context: Context) {
     private fun chat(id: String) = checkNotNull(model.workspace.value)[id]
     private fun remote(id: String) = checkNotNull(chat(id).desktop)
 
-    private suspend fun sync(target: RemoteDevice, id: String, interrupt: Channel<Unit>) {
+    private suspend fun sync(target: RemoteDevice, id: String, session: Session) {
+        val interrupt = session.signal
         var backoff = 1_000L
         while (currentCoroutineContext().isActive) {
             try {
@@ -346,21 +417,29 @@ internal class DesktopSync(private val model: ChatModel, context: Context) {
                         })
                         applyReceipt(id, receipt)
                     }
-                    !desk.initialized -> fetch(target, id, initial = true)
-                    desk.active != null -> interruptible(interrupt) { watch(target, id, desk.active!!.workId) }
+                    !desk.initialized -> {
+                        if (!interruptible(interrupt) { fetch(target, id, initial = true) }) continue
+                    }
+                    desk.active != null -> {
+                        if (!interruptible(interrupt) { watch(target, id, desk.active!!.workId) }) continue
+                    }
                     desk.outgoing == null && chat.queue.isNotEmpty() && !chat.queue.first().held -> {
                         check(chat.queue.first().draft.desktopReady)
                         model.update(id) { it.freezeDesktop(target.deviceId) }
                     }
-                    else -> interruptible(interrupt) { fetch(target, id, initial = false) }
+                    else -> {
+                        val probe = session.probe || failures.containsKey(id)
+                        if (!interruptible(interrupt) { fetch(target, id, initial = false, probe = probe) }) continue
+                        session.probe = false
+                    }
                 }
                 failures.remove(id)
                 backoff = 1_000L
             } catch (e: Exception) {
                 currentCoroutineContext().ensureActive()
                 failed(e, id)
-                withTimeoutOrNull(backoff) { interrupt.receive() }
-                backoff = (backoff * 2).coerceAtMost(30_000)
+                val woken = withTimeoutOrNull(backoff) { interrupt.receive() } != null
+                backoff = if (woken) 1_000L else (backoff * 2).coerceAtMost(30_000)
             }
         }
     }
@@ -368,21 +447,21 @@ internal class DesktopSync(private val model: ChatModel, context: Context) {
     private suspend fun interruptible(signal: Channel<Unit>, operation: suspend () -> Unit) = coroutineScope {
         val read = async { operation() }
         try {
-            select<Unit> {
-                read.onAwait {}
-                signal.onReceive {}
+            select<Boolean> {
+                read.onAwait { true }
+                signal.onReceive { false }
             }
         } finally { read.cancel() }
     }
 
-    private suspend fun fetch(target: RemoteDevice, id: String, initial: Boolean) {
+    private suspend fun fetch(target: RemoteDevice, id: String, initial: Boolean, probe: Boolean = false) {
         val desk = remote(id)
         val data = client.request(target, request(if (initial) "history" else "changes") {
             put("bot", desk.bot)
             put("limit", 32)
             if (!initial) {
                 put("after", desk.cursor)
-                put("waitMs", 16_000)
+                put("waitMs", if (probe) 0 else 16_000)
             }
         })
         val page = withContext(Dispatchers.Default) { remoteData { Json.decodeFromJsonElement<List<DesktopWork>>(data) } }
@@ -390,7 +469,7 @@ internal class DesktopSync(private val model: ChatModel, context: Context) {
         // A full idle poll already took 16 s. Avoid another pair of WSS/TLS
         // handshakes until roughly a minute has passed. Foreground, send and
         // stop interrupt the wait. An active reply uses watch(), never this path.
-        if (!initial && page.isEmpty() && visibleActivities.value == 0) {
+        if (!initial && !probe && page.isEmpty() && visibleActivities.value == 0) {
             withTimeoutOrNull(44_000) { visibleActivities.first { it > 0 } }
         }
     }

@@ -54,7 +54,7 @@ adb install -r app/build/outputs/apk/preview/app-preview.apk
 ./gradlew connectedDebugAndroidTest
 ```
 
-默认设备测试会跳过四条需要配对的联调用例。熄屏用例会在专用模拟器更改调试包通知权限、关闭并唤醒屏幕。配套脚本会创建隔离服务并传入一次性配对码，见[专用模拟器联调](../docs/runtime/mobile.md#专用模拟器联调)。[Bot 管理](../docs/runtime/bots.md)用例还需要单独的管理授权。扫码配对和拍照在用户点击后申请相机权限，拒绝后可粘贴配对码或从相册选图。
+默认设备测试会跳过需要配对的联调用例，包括空闲断线重连。熄屏用例会在专用模拟器更改调试包通知权限、关闭并唤醒屏幕。配套脚本会创建隔离服务并传入一次性配对码，见[专用模拟器联调](../docs/runtime/mobile.md#专用模拟器联调)。[Bot 管理](../docs/runtime/bots.md)用例还需要单独的管理授权。扫码配对和拍照在用户点击后申请相机权限，拒绝后可粘贴配对码或从相册选图。
 
 ## 本地数据
 

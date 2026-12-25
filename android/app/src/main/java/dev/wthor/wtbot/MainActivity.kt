@@ -236,6 +236,7 @@ class ChatModel private constructor(private val app: Application) {
     fun open(contact: String) {
         require(workspace.value?.chats?.containsKey(contact) == true)
         current = contact
+        if (workspace.value?.chats?.get(contact)?.desktop != null) desktop.retryIfNeeded()
         desktop.reconcile()
     }
 

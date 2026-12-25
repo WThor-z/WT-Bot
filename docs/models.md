@@ -4,7 +4,7 @@
 
 **电脑上点「模型设置」，手机上选 Bot 使用的模型。** 安装包自带 Pi Durable 和 pi-ai，无需安装 Pi CLI，也不用先创建 Pi 配置。
 
-> 找不到「模型设置」？请先[升级到 0.6.3](../README.md#下载桌面版)。Windows v0.6.2 只能在主窗口填 DeepSeek 密钥。Linux v0.6.2 可以在 `~/.config/wtbot/desktop.env` 里写入 `DEEPSEEK_API_KEY=自己的密钥` 或[指定 Pi 模型](runtime/pi-model.md)，再停止并启动服务。
+> 找不到「模型设置」？请先[升级到 0.6.3 或更高版本](../README.md#下载桌面版)。Windows v0.6.2 只能在主窗口填 DeepSeek 密钥。Linux v0.6.2 可以在 `~/.config/wtbot/desktop.env` 里写入 `DEEPSEEK_API_KEY=自己的密钥` 或[指定 Pi 模型](runtime/pi-model.md)，再停止并启动服务。
 
 ## 添加第一个模型
 

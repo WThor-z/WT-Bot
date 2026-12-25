@@ -36,6 +36,7 @@ internal fun DesktopPage(state: Workspace) {
     val nav = LocalNav.current
     val sync = nav.model.desktop
     val device = sync.device
+    LaunchedEffect(sync) { sync.retryIfNeeded() }
     Column(Modifier.fillMaxSize().imePadding()) {
         TopBar("桌面连接")
         LazyColumn(Modifier.fillMaxWidth().weight(1f), contentPadding = PaddingValues(18.dp),
@@ -219,6 +220,7 @@ private fun BackgroundConnection(sync: DesktopSync, offline: Boolean) {
                 background.needsNotifications -> "请允许桌面私聊通知，方便随时停止后台连接。"
                 !background.enabled -> "锁屏或切换应用后继续同步桌面私聊，会增加耗电和流量。"
                 offline -> "离线模式下已暂停。"
+                background.running && sync.issue(LocalNav.current.model.current) != null -> "后台连接已开启，正在重试。"
                 background.running -> "正在同步桌面私聊，可从通知栏停止。"
                 else -> "打开桌面私聊或有待发消息时启动。"
             }, Modifier.padding(top = 4.dp), size = 13)

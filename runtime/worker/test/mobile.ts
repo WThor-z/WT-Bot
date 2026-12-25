@@ -51,8 +51,8 @@ async function startHost(listen: boolean) {
   assert.equal(status.workerPid, null)
 }
 
-async function test(name: string, argument: string, invite: string, upgrade = false) {
-  const background = name === "DesktopUiTest"
+async function test(name: string, argument: string, invite: string, upgrade = false, interruptPort = 0) {
+  const background = name === "DesktopUiTest" || name === "DesktopReconnectTest"
   const sleepTest = name === "DesktopBackgroundTest"
   if ((background || sleepTest) && Number((await exec("adb", ["-s", device!, "shell", "getprop", "ro.build.version.sdk"])).stdout) >= 33) {
     await exec("adb", ["-s", device!, "shell", "pm", sleepTest ? "revoke" : "grant",
@@ -60,12 +60,72 @@ async function test(name: string, argument: string, invite: string, upgrade = fa
   }
   // Do not surface the invitation in an execFile error or instrumentation report.
   const { stdout } = await exec("adb", ["-s", device!, "shell", "am", "instrument", "-w", "-e", argument, invite,
-    "-e", "wtbotBackground", String(background),
+    "-e", "wtbotBackground", String(background), "-e", "wtbotInterruptPort", String(interruptPort),
     "-e", "wtbotUpgradeRelay", String(upgrade), "-e", "class", "dev.wthor.wtbot." + name,
     "dev.wthor.wtbot.debug.test/androidx.test.runner.AndroidJUnitRunner"],
     { timeout: 120000 }).catch(() => { throw new Error(name + ": adb failed or timed out") })
   assert.match(stdout.replace(/wtbot[12]\.[\w-]+/g, "<redacted>"), /OK \(1 test\)/)
   console.log(name, "passed")
+}
+
+// The emulator tells the proxy when it is in the background or foreground.
+// Only interrupt this disposable phone's stream. The proxy never decrypts it.
+async function testIdleReconnect(code: string) {
+  const invite = JSON.parse(Buffer.from(code.split(".")[1]!, "base64url").toString())
+  const peers = new Set<Socket>()
+  const destination = remote ? gateway.port : invite.port
+  let drops = 0
+  let dropNext = false
+  const control = createServer(signal => {
+    drops++
+    dropNext = peers.size === 0
+    for (const peer of peers) peer.destroy()
+    signal.end()
+  })
+  const proxy = createServer(phone => {
+    if (dropNext) {
+      dropNext = false
+      phone.destroy()
+      return
+    }
+    const upstream = createConnection(destination, "127.0.0.1")
+    for (const socket of [phone, upstream]) {
+      peers.add(socket)
+      socket.on("error", () => socket.destroy())
+      socket.on("close", () => {
+        peers.delete(socket)
+        phone.destroy()
+        upstream.destroy()
+      })
+    }
+    phone.pipe(upstream).pipe(phone)
+  })
+  let reverse: string | undefined
+  try {
+    control.listen(0, "127.0.0.1")
+    await once(control, "listening")
+    const interrupt = control.address()
+    assert.ok(interrupt && typeof interrupt === "object")
+    proxy.listen(0, "127.0.0.1")
+    await once(proxy, "listening")
+    const addr = proxy.address()
+    assert.ok(addr && typeof addr === "object")
+    if (remote) {
+      const tcp = "tcp:" + addr.port
+      await exec("adb", ["-s", device!, "reverse", "--no-rebind", tcp, tcp])
+      reverse = tcp
+      invite.relay.url = "wss://127.0.0.1:" + addr.port + "/"
+    } else invite.port = addr.port
+    const prefix = remote ? "wtbot2." : "wtbot1."
+    await test("DesktopReconnectTest", "wtbotReconnectInvite",
+      prefix + Buffer.from(JSON.stringify(invite)).toString("base64url"), false, interrupt.port)
+    assert.equal(drops, 2)
+  } finally {
+    for (const peer of peers) peer.destroy()
+    control.close()
+    proxy.close()
+    if (reverse) await exec("adb", ["-s", device!, "reverse", "--remove", reverse])
+  }
 }
 
 async function testLostReceipt() {
@@ -185,6 +245,7 @@ try {
   await cli("create", "reader", "--provider", "faux", "--model", "faux-1")
   const route = remote ? ["--relay"] : ["--host", "10.0.2.2"]
   await test("RemoteClientTest", "wtbotInvite", await cli("pair", ...route))
+  await testIdleReconnect(await cli("pair", ...route))
   if (remote) await testRelayRestart()
   else await testLostReceipt()
   await test("BotManagementUiTest", "wtbotManageInvite", await cli("pair", ...route, "--manage-bots"))

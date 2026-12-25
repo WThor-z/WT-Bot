@@ -69,7 +69,7 @@ cargo test --locked -- --include-ignored
 
 状态和迁移用例放在 `app/src/test/`，界面与手势用例放在 `app/src/androidTest/`。改交互时，在专用模拟器上运行 `./gradlew connectedDebugAndroidTest`。测试会重置调试包的会话。输入法与动画改动还需实际操作，记录设备、输入法和复现步骤。
 
-涉及设备身份、传输、重试或消息同步的改动，另跑[专用模拟器联调](docs/runtime/mobile.md#专用模拟器联调)，分别覆盖直连和 `--relay`。默认设备测试不带配对码，会跳过四项联调。
+涉及设备身份、传输、重试或消息同步的改动，另跑[专用模拟器联调](docs/runtime/mobile.md#专用模拟器联调)，分别覆盖直连和 `--relay`。默认设备测试不带配对码，会跳过五项联调。
 
 ## 提交改动
 
