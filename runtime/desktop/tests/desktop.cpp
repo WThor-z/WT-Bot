@@ -1,6 +1,7 @@
 #include "backend.h"
 #include "theme.h"
 #include <QGuiApplication>
+#include <QTemporaryDir>
 #include <QJsonDocument>
 #include <QJsonArray>
 #include <QLocalServer>
@@ -11,13 +12,43 @@
 #include <QQuickStyle>
 #include <QQuickWindow>
 #include <QTest>
+#include <QSignalSpy>
 #include <QtEndian>
 
 class DesktopTest : public QObject {
     Q_OBJECT
 private slots:
+    void inviteExpiryAcrossSuspend() {
+        QCOMPARE(remainingInviteSeconds(3000, 5000), 295);
+        QCOMPARE(remainingInviteSeconds(3000, 305000), 0);
+        QCOMPARE(remainingInviteSeconds(299999, -60000), 1);
+        QCOMPARE(remainingInviteSeconds(300000, -60000), 0);
+    }
+
+    void reactivateStoppedService() {
+        QTemporaryDir bin;
+        QVERIFY(bin.isValid());
+        QFile command(bin.filePath("systemctl"));
+        QVERIFY(command.open(QIODevice::WriteOnly));
+        command.write("#!/bin/sh\necho \"$@\" > \"$0.args\"\nexit 1\n");
+        command.close();
+        QVERIFY(command.setPermissions(QFile::ReadOwner | QFile::ExeOwner));
+        const auto path = qgetenv("PATH");
+        qputenv("PATH", bin.path().toUtf8());
+        Backend backend;
+        QSignalSpy activation(&backend, &Backend::activated);
+        backend.activate();
+        QTRY_VERIFY(!backend.property("busy").toBool());
+        qputenv("PATH", path);
+        QCOMPARE(activation.count(), 1);
+        QFile args(command.fileName() + ".args");
+        QVERIFY(args.open(QIODevice::ReadOnly));
+        QCOMPARE(args.readAll().trimmed(), QByteArray("--user start wtbot-runtime.service"));
+    }
+
     void pairFromWindow() {
-        const auto data = QDir::homePath() + "/.local/share/wtbot";
+        QCOMPARE(qEnvironmentVariable("XDG_DATA_HOME"), QDir::homePath() + "/test-data");
+        const auto data = QDir::homePath() + "/test-data/wtbot";
         QVERIFY(QDir().mkpath(data));
         QLocalServer server;
         QVERIFY(server.listen(data + "/runtime.sock"));

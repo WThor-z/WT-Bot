@@ -5,6 +5,13 @@
 #include <QTimer>
 #include <QVariantMap>
 
+// Suspend can pause the monotonic timer. Setting the clock back must
+// never extend the lifetime past the original five minutes.
+inline int remainingInviteSeconds(qint64 runningMs, qint64 wallMs) {
+    const auto elapsed = qMax(runningMs, wallMs);
+    return elapsed >= 300000 ? 0 : 300 - int(elapsed / 1000);
+}
+
 // The window owns no chat state or model credentials. All requests use the
 // same local control socket as the Rust CLI.
 class Backend : public QObject {
@@ -25,7 +32,7 @@ public:
     Q_INVOKABLE void openApk();
 
 public slots:
-    Q_SCRIPTABLE void activate() { emit activated(); }
+    Q_SCRIPTABLE void activate();
 
 signals:
     void activated();
@@ -37,6 +44,8 @@ private:
     bool busy = false, polling = false;
     int remaining = 0;
     QTimer poll, countdown;
+    int inviteSeconds() const;
     QElapsedTimer issued;
+    qint64 issuedWall = 0;
     quint64 generation = 0;
 };

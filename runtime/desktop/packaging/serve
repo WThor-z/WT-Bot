@@ -8,4 +8,4 @@ if [ -n "${WTBOT_RELAY_URL:-}" ]; then
     if [ -n "${WTBOT_RELAY_CERT:-}" ]; then set -- "$@" --relay-cert "$WTBOT_RELAY_CERT"; fi
 fi
 if [ -n "${WTBOT_LISTEN:-}" ]; then set -- "$@" --listen "$WTBOT_LISTEN"; fi
-exec ./wtbot-runtime --data-dir "$HOME/.local/share/wtbot" serve "$@"
+exec ./wtbot-runtime serve "$@"

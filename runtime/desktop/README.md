@@ -10,9 +10,9 @@
 
 ## 安装到当前用户
 
-发行包面向 x86_64 Arch Linux，使用 systemd 用户会话、Qt 6 Quick、Widgets、Material、SVG、Wayland、qrencode 及 Node.js 26.5 或更高版本。解压后在发行包内运行 `./install`。脚本把程序装到 `~/.local/opt/wtbot`，启动器装到 `~/.local/share/applications/wtbot-desktop.desktop`。业务数据仍在 `~/.local/share/wtbot`。升级前先停止服务。安装程序保留原有配置与数据。
+发行包面向 x86_64 Arch Linux，使用 systemd 用户会话、Qt 6 Quick、Widgets、Material、SVG、Wayland、qrencode 及 Node.js 26.5 或更高版本。解压后在发行包内运行 `./install`。脚本把程序装到 `~/.local/opt/wtbot`，启动器装到 `~/.local/share/applications/wtbot-desktop.desktop`。业务数据默认在 `~/.local/share/wtbot`。配置了绝对路径 `XDG_DATA_HOME` 时优先使用其下的 `wtbot` 目录，只有旧目录存在数据库时沿用旧目录。详见[目录选择](../README.md)。升级前先停止服务。安装程序保留原有配置与数据。
 
-配套 Android 0.6.0 的 Runtime 首次启动时会将 `host.sqlite` 从 v1 升到 v2，用于保存 Bot 头像。升级前等任务结束，停止服务，把整个 `~/.local/share/wtbot` 备份到仅自己可读的独立目录。保留原数据目录、主机地址和配对配置。已有的「WT-Bot 预览」可以直接覆盖安装同签名 APK，无需卸载或重新配对。
+配套 Android 0.6.0 的 Runtime 首次启动时会将 `host.sqlite` 从 v1 升到 v2，用于保存 Bot 头像。升级前等任务结束，停止服务，把整个实际数据目录备份到仅自己可读的独立目录。保留原数据目录、主机地址和配对配置。已有的「WT-Bot 预览」可以直接覆盖安装同签名 APK，无需卸载或重新配对。
 
 旧程序无法直接打开 v2。确需回退时先停服，另存升级后的目录，配套恢复旧程序和升级前的完整备份。升级后收到的新消息不在旧备份中。
 

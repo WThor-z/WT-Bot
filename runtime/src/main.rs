@@ -200,17 +200,52 @@ async fn ask(dir: &Path, bot: String, text: String) -> Result<()> {
     .with_context(|| format!("work {id}"))
 }
 
+// Keep pre-XDG desktop installations on their existing database. Never
+// copy or merge accounts automatically. Qt resolves the same socket path.
+fn default_dir(home: Option<PathBuf>, xdg: Option<PathBuf>) -> Option<PathBuf> {
+    let legacy = home.map(|h| h.join(".local/share/wtbot"));
+    let Some(base) = xdg.filter(|d| d.is_absolute()) else {
+        return legacy;
+    };
+    let configured = base.join("wtbot");
+    if !configured.join("host.sqlite").exists()
+        && legacy
+            .as_ref()
+            .is_some_and(|dir| dir.join("host.sqlite").exists())
+    {
+        return legacy;
+    }
+    Some(configured)
+}
+
+#[cfg(test)]
+#[test]
+fn xdg_selection_keeps_existing_desktop_data() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let home = root.path();
+    let old = home.join(".local/share/wtbot");
+    let new = home.join("xdg/wtbot");
+    let resolve = || default_dir(Some(home.to_owned()), Some(home.join("xdg"))).unwrap();
+    assert_eq!(resolve(), new);
+    fs::create_dir_all(&old)?;
+    fs::write(old.join("host.sqlite"), [])?;
+    assert_eq!(resolve(), old);
+    fs::create_dir_all(&new)?;
+    fs::write(new.join("host.sqlite"), [])?;
+    assert_eq!(resolve(), new);
+    Ok(())
+}
+
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> Result<()> {
     let cli = Cli::parse();
     let dir = cli
         .data_dir
         .or_else(|| {
-            env::var_os("XDG_DATA_HOME")
-                .filter(|d| !d.is_empty())
-                .map(PathBuf::from)
-                .or_else(|| env::var_os("HOME").map(|d| PathBuf::from(d).join(".local/share")))
-                .map(|base| base.join("wtbot"))
+            default_dir(
+                env::var_os("HOME").map(PathBuf::from),
+                env::var_os("XDG_DATA_HOME").map(PathBuf::from),
+            )
         })
         .unwrap_or_default();
     ensure!(

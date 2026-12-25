@@ -4,6 +4,7 @@
 #include <QClipboard>
 #include <QDesktopServices>
 #include <QDir>
+#include <QDateTime>
 #include <QFutureWatcher>
 #include <QGuiApplication>
 #include <QImage>
@@ -23,7 +24,12 @@ namespace {
 QJsonValue call(QJsonObject command) {
     QLocalSocket socket;
     socket.setReadBufferSize(8 * 1024 * 1024 + 4);
-    socket.connectToServer(QDir::homePath() + "/.local/share/wtbot/runtime.sock");
+    const auto legacy = QDir::homePath() + "/.local/share/wtbot";
+    const auto base = qEnvironmentVariable("XDG_DATA_HOME");
+    const auto configured = base + "/wtbot";
+    const bool useLegacy = !QDir::isAbsolutePath(base) ||
+        (!QFileInfo::exists(configured + "/host.sqlite") && QFileInfo::exists(legacy + "/host.sqlite"));
+    socket.connectToServer((useLegacy ? legacy : configured) + "/runtime.sock");
     if (!socket.waitForConnected(800)) return {};
     const auto payload = QJsonDocument(command).toJson(QJsonDocument::Compact);
     const auto size = qToBigEndian<quint32>(payload.size());
@@ -97,10 +103,20 @@ Backend::Backend(QObject *parent) : QObject(parent) {
     connect(&poll, &QTimer::timeout, this, &Backend::refresh);
     poll.start(4000);
     connect(&countdown, &QTimer::timeout, this, [this] {
-        remaining = qMax(0, 300 - int(issued.elapsed() / 1000));
+        remaining = inviteSeconds();
         if (remaining == 0) hideInvite();
         else emit changed();
     });
+}
+
+int Backend::inviteSeconds() const {
+    return remainingInviteSeconds(issued.elapsed(), QDateTime::currentMSecsSinceEpoch() - issuedWall);
+}
+
+void Backend::activate() {
+    if (!qr.isEmpty() && !inviteSeconds()) hideInvite();
+    if (info.isEmpty()) setRunning(true);
+    emit activated();
 }
 
 void Backend::refresh() {
@@ -156,6 +172,7 @@ void Backend::pair(bool manage) {
     busy = true;
     error.clear();
     issued.start();
+    issuedWall = QDateTime::currentMSecsSinceEpoch();
     emit changed();
     async(this, [request] { return call(request).toString(); }, [this](const QString &value) {
         busy = false;
@@ -163,8 +180,9 @@ void Backend::pair(bool manage) {
         if (qr.isEmpty()) error = tr("Could not create an invitation. Check the connection.");
         else {
             invitation = value;
-            remaining = 300;
-            countdown.start(1000);
+            remaining = inviteSeconds();
+            if (remaining) countdown.start(1000);
+            else hideInvite();
         }
         emit changed();
         refresh();
@@ -172,7 +190,9 @@ void Backend::pair(bool manage) {
 }
 
 void Backend::copyInvite() {
-    if (!invitation.isEmpty()) QGuiApplication::clipboard()->setText(invitation);
+    if (invitation.isEmpty()) return;
+    if (!inviteSeconds()) return hideInvite();
+    QGuiApplication::clipboard()->setText(invitation);
 }
 
 void Backend::hideInvite() {
