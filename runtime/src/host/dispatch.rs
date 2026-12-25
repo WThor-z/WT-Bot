@@ -101,6 +101,9 @@ impl Host<'_> {
     async fn submit(&mut self, scope: &Scope, work: &Work) -> Result<Option<Value>> {
         let id = work.work_id.clone();
         let epoch = scope.epoch;
+        // Register before the serialized claim, so a concurrent stop either
+        // appears in the returned row or invalidates the pending first write.
+        let dispatch = self.shared.begin_submit(&id);
         let current = self
             .shared
             .db
@@ -138,11 +141,7 @@ impl Host<'_> {
         }
         let body = json!({"workId":current.work_id,"config":current.config,"input":current.input});
         self.routes.active(scope, Some(current.work_id.clone()));
-        match self
-            .worker()?
-            .call("submit", Some(scope.clone()), body)
-            .await
-        {
+        match self.worker()?.submit(scope.clone(), body, dispatch).await {
             Ok(sub) => Ok(Some(sub)),
             Err(e)
                 if matches!(

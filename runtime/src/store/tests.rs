@@ -652,3 +652,61 @@ fn upgrade_v1_preserves_bot_and_keeps_images_out_of_worker_config() -> Result<()
     assert!(AvatarImage::decode(&STANDARD.encode(vec![0; 65537])).is_err());
     Ok(())
 }
+
+#[test]
+fn blocked_chat_reserves_early_withdrawal() -> Result<()> {
+    let mut db = chat()?;
+    let input = json!({"text":"hello"});
+    let first = db.withdraw("bot", "phone", "msg-1", 1, &input)?;
+    let epoch = open_bound(&mut db, &first)?;
+    db.block_session(&first.session_id, epoch, "blocked")?;
+    let held = db.withdraw("bot", "phone", "msg-2", 2, &input)?;
+    assert_eq!(held.state, "stopped");
+    assert!(message(&mut db, 3).is_err());
+    db.retry_blocked("bot")?;
+    assert_eq!(message(&mut db, 2)?, held);
+    assert!(db.ready(1)?.is_empty());
+    Ok(())
+}
+
+#[test]
+fn device_limit_allows_dedup_withdrawal_and_other_devices() -> Result<()> {
+    let mut db = chat()?;
+    let input = json!({"text":"hello"});
+    for n in 0..MAX_PER_DEVICE {
+        let bot = format!("bot-{}", n / MAX_PER_SESSION);
+        if n % MAX_PER_SESSION == 0 {
+            db.create_bot(&bot, &config())?;
+        }
+        db.send(
+            &bot,
+            "phone",
+            &format!("id{n}"),
+            n % MAX_PER_SESSION + 1,
+            &input,
+        )?;
+    }
+    assert!(db.send("bot", "phone", "extra", 1, &input).is_err());
+    db.send("bot", "other", "extra", 1, &input)?;
+    db.send("bot-0", "phone", "id0", 1, &input)?;
+    db.withdraw("bot", "phone", "extra", 1, &input)?;
+    db.withdraw("bot-0", "phone", "id0", 1, &input)?;
+    db.send("bot", "phone", "next", 2, &input)?;
+    Ok(())
+}
+
+#[test]
+fn local_create_does_not_silently_match_a_photo_bot() -> Result<()> {
+    use base64::{Engine, engine::general_purpose::STANDARD};
+    let mut db = chat()?;
+    let mut profile = db.get_bot("bot")?;
+    profile.bot_id = "photo".into();
+    profile.version = 0;
+    let image =
+        AvatarImage::decode(&STANDARD.encode(include_bytes!("../../tests/fixtures/avatar.jpg")))?;
+    profile.avatar_id = Some(image.id.clone());
+    db.save_bot_with_image(profile.clone(), "key", Some(image))?;
+    profile.avatar_id = None;
+    assert!(db.create_local_bot(profile, "key").is_err());
+    Ok(())
+}

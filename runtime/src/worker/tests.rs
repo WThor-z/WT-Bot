@@ -54,7 +54,7 @@ fn request(out: &mut Outbox, method: &str, session: &str, frame: Vec<u8>) -> Res
         scope,
         reply: oneshot::channel().0,
     };
-    out.request(Uuid::new_v4().to_string(), pending, frame)
+    out.request(Uuid::new_v4().to_string(), pending, frame, None)
 }
 
 #[test]
@@ -66,9 +66,9 @@ fn reserved_control_never_overtakes_submit_on_its_own_session() {
     request(&mut out, "stop", "c", vec![4]).unwrap();
     out.response(vec![5]).unwrap();
     for tag in [4, 5, 1, 3, 2] {
-        assert_eq!(out.next(), Some(vec![tag]));
+        assert_eq!(out.next().map(|f| f.bytes), Some(vec![tag]));
     }
-    assert_eq!(out.next(), None);
+    assert_eq!(out.next().map(|f| f.bytes), None);
 }
 
 #[test]
@@ -83,7 +83,7 @@ fn queues_bound_frames_bytes_and_unanswered_calls_independently() {
         out.response(vec![2]).unwrap();
     }
     assert!(out.response(vec![3]).is_err());
-    assert_eq!(out.next(), Some(vec![2]));
+    assert_eq!(out.next().map(|f| f.bytes), Some(vec![2]));
     while out.next().is_some() {}
     for _ in 4..32 {
         request(&mut out, "inspect", "b", vec![0]).unwrap();
@@ -92,20 +92,68 @@ fn queues_bound_frames_bytes_and_unanswered_calls_independently() {
     assert!(request(&mut out, "inspect", "b", vec![0]).is_err());
     request(&mut out, "stop", "a", vec![4]).unwrap();
 
-    let (tx, mut rx) = mpsc::channel(queue::CAPACITY);
     let mut inbox = Inbox::default();
+    let progress =
+        |i, seq| json!({"event":"progress","seq":seq,"body":{"workId":format!("job{i}")}});
     for i in 0..4 {
-        let progress = json!({"event":"progress","body":{"workId":format!("job{i}")}});
-        assert!(inbox.admit(&tx, &progress, 1 << 20));
-        tx.try_send(progress.clone()).unwrap();
-        assert!(!inbox.admit(&tx, &progress, 1));
+        assert!(inbox.admit(&mut progress(i, 1), 1 << 20));
+        assert!(!inbox.admit(&mut progress(i, 2), 1 << 20));
+        assert!(!inbox.admit(&mut progress(i, 1), 1));
     }
-    let progress = json!({"event":"progress","body":{"workId":"next"}});
-    assert!(!inbox.admit(&tx, &progress, 1));
-    assert!(inbox.admit(&tx, &json!({"method":"settled"}), 16));
-    tx.try_send(Value::Null).unwrap();
-    rx.try_recv().unwrap();
-    assert!(inbox.admit(&tx, &progress, 1 << 20));
+    assert!(!inbox.admit(&mut progress(5, 1), 1));
+    assert!(inbox.admit(&mut json!({"method":"settled"}), 16));
+    assert_eq!(inbox.pop(), Some(progress(0, 2)));
+    assert!(inbox.admit(&mut progress(5, 1), 1 << 20));
+}
+
+#[tokio::test]
+async fn stop_can_cancel_until_first_byte_but_never_split_a_frame() -> Result<()> {
+    use tokio::io::AsyncReadExt;
+    for started in [false, true] {
+        let link = Link {
+            inbox: Arc::default(),
+            out: Mutex::default(),
+            writable: Notify::new(),
+            stop: watch::channel(false).0,
+        };
+        let (cancel, rx) = watch::channel(Some("work".to_string()));
+        let (tx, result) = oneshot::channel();
+        let pending = Pending {
+            method: "submit".into(),
+            scope: Some(scope("chat")),
+            control: false,
+            reply: tx,
+        };
+        let (mut pipe, mut peer) = duplex(1);
+        if !started {
+            pipe.write_all(&[0]).await?;
+        }
+        let frame = {
+            let mut out = link.out.lock().unwrap();
+            out.request("test".into(), pending, vec![1, 2], Some(rx))?;
+            out.next().unwrap()
+        };
+        let write = link.write_frame(&mut pipe, frame);
+        tokio::pin!(write);
+        tokio::select! {
+            biased;
+            _ = &mut write => panic!("pipe should be full"),
+            _ = std::future::ready(()) => {}
+        }
+        cancel.send_replace(None);
+        if started {
+            assert_eq!(peer.read_u8().await?, 1);
+            write.await?;
+            assert_eq!(peer.read_u8().await?, 2);
+            assert!(link.out.lock().unwrap().pending.contains_key("test"));
+        } else {
+            timeout(Duration::from_secs(1), write).await??;
+            assert_eq!(error_code(&result.await?.unwrap_err()), Some("busy"));
+            assert_eq!(peer.read_u8().await?, 0);
+            assert!(link.out.lock().unwrap().pending.is_empty());
+        }
+    }
+    Ok(())
 }
 
 #[test]
@@ -185,7 +233,7 @@ process.stdin.on('data', chunk => {
             Self { dir, lock }
         }
 
-        async fn start(&self) -> Result<(Worker, mpsc::Receiver<Value>)> {
+        async fn start(&self) -> Result<(Worker, Incoming)> {
             Worker::spawn(
                 Path::new("node"),
                 &self.dir.path().join("peer.cjs"),
@@ -362,7 +410,7 @@ if (m.method === 'inspect') {
             drop(fixture.lock);
             if wait {
                 let err = worker
-                    .call_with_timeout("ping", None, Value::Null, Duration::from_millis(50))
+                    .call_with_timeout("ping", None, Value::Null, Duration::from_millis(50), None)
                     .await
                     .unwrap_err();
                 assert!(err.to_string().contains("timed out"));

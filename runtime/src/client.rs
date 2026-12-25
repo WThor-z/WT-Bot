@@ -173,6 +173,8 @@ pub(crate) struct Shared {
     listen_addr: Option<std::net::SocketAddr>,
     relay: Option<Arc<crate::relay::Desktop>>,
     revisions: watch::Sender<()>,
+    // Only the foreground scheduler can be waiting to write a submit.
+    dispatch: watch::Sender<Option<String>>,
     pub changed: Arc<Notify>,
     pub status: Arc<Mutex<Status>>,
     limits: Arc<Limits>,
@@ -217,6 +219,7 @@ impl Shared {
             listen_addr,
             relay,
             revisions: watch::channel(()).0,
+            dispatch: watch::channel(None).0,
             changed: Arc::default(),
             status: Arc::default(),
             limits: Arc::new(Limits {
@@ -244,6 +247,39 @@ impl Shared {
     pub fn watching(&self, id: &str) -> bool {
         self.watches.lock().unwrap().contains_key(id)
     }
+    pub fn begin_submit(&self, id: &str) -> watch::Receiver<Option<String>> {
+        self.dispatch.send_replace(Some(id.to_owned()));
+        self.dispatch.subscribe()
+    }
+
+    // Invalidate before attempting a stop. If the transaction fails, the
+    // scheduler re-inspects the durable state instead of inferring a stop.
+    fn interrupt_submit(&self, id: &str) {
+        self.dispatch.send_if_modified(|current| {
+            if current.as_deref() != Some(id) {
+                return false;
+            }
+            *current = None;
+            true
+        });
+    }
+
+    // The DB thread outlives a cancelled relay request. Keep the notification
+    // with the committed mutation, even when the response receiver is gone.
+    async fn change_work(
+        &self,
+        change: impl FnOnce(&mut crate::store::Store, &Self) -> Result<Work> + Send + 'static,
+    ) -> Result<Work> {
+        let shared = self.clone();
+        self.db
+            .run(move |db| {
+                let work = change(db, &shared)?;
+                shared.changed_work(&work.work_id);
+                Ok(work)
+            })
+            .await
+    }
+
     pub fn changed_work(&self, id: &str) {
         self.revisions.send_replace(());
         if let Some(tx) = self.watches.lock().unwrap().get(id) {
@@ -401,8 +437,7 @@ impl Shared {
             } => {
                 ensure!(!text.trim().is_empty(), "message is empty");
                 let work = self
-                    .db
-                    .run(move |db| {
+                    .change_work(move |db, _| {
                         let seq = match seq {
                             Some(seq) => seq,
                             None => match db.by_request(&device, &request_id)? {
@@ -413,18 +448,27 @@ impl Shared {
                         db.send(&bot, &device, &request_id, seq, &json!({"text":text}))
                     })
                     .await?;
-                self.changed_work(&work.work_id);
                 Ok(json!(work))
             }
             Command::Get { id } => self.snapshot(&id).await,
             Command::Retry { bot } => {
-                self.db.run(move |db| db.retry_blocked(&bot)).await?;
-                self.refresh_all();
+                let shared = self.clone();
+                self.db
+                    .run(move |db| {
+                        db.retry_blocked(&bot)?;
+                        shared.refresh_all();
+                        Ok(())
+                    })
+                    .await?;
                 Ok(json!({"ok":true}))
             }
             Command::Stop { id } => {
-                let w = self.db.run(move |db| db.request_stop(&id)).await?;
-                self.changed_work(&w.work_id);
+                let w = self
+                    .change_work(move |db, shared| {
+                        shared.interrupt_submit(&id);
+                        db.request_stop(&id)
+                    })
+                    .await?;
                 Ok(json!(w))
             }
             Command::History { .. } | Command::Watch { .. } => unreachable!(),
@@ -610,4 +654,61 @@ pub async fn request(
             return Ok(());
         }
     }
+}
+
+#[cfg(test)]
+#[tokio::test]
+async fn committed_send_wakes_scheduler_after_client_cancellation() -> Result<()> {
+    let db = Db::open(":memory:".into()).await?;
+    db.run(|store| {
+        store.create_bot(
+            "bot",
+            &json!({
+                "provider":"example", "modelId":"m1", "credentialRef":"key",
+                "workspaceId":"default", "instructions":"", "tools":[], "extensions":[]
+            }),
+        )
+    })
+    .await?;
+    let shared = Shared::new(db.clone(), None, None, None);
+    let (release, hold) = std::sync::mpsc::channel::<()>();
+    let (started, wait) = tokio::sync::oneshot::channel();
+    let gate = db.clone();
+    let blocker = tokio::spawn(async move {
+        gate.run(move |_| {
+            started.send(()).unwrap();
+            hold.recv_timeout(Duration::from_secs(3))?;
+            Ok(())
+        })
+        .await
+    });
+    wait.await?;
+    {
+        let send = shared.request(Command::Send {
+            bot: "bot".into(),
+            device: "phone".into(),
+            request_id: "id".into(),
+            seq: None,
+            text: "test".into(),
+        });
+        tokio::pin!(send);
+        // Poll exactly once to enqueue the write, then drop the request.
+        tokio::select! {
+            biased;
+            _ = &mut send => panic!("DB should be blocked"),
+            _ = std::future::ready(()) => {}
+        }
+    }
+    release.send(())?;
+    blocker.await??;
+    let work = db
+        .run(|s| Ok(s.by_request("phone", "id")?.unwrap()))
+        .await?;
+    let notified = timeout(Duration::from_millis(100), shared.changed.notified())
+        .await
+        .is_ok();
+    assert_eq!(work.state, "queued");
+    assert!(notified);
+    db.shutdown().await?;
+    Ok(())
 }

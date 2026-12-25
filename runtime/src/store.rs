@@ -16,6 +16,7 @@ const MAX_CONFIG_BYTES: usize = 256 * 1024;
 const MAX_INPUT_BYTES: usize = 256 * 1024;
 const MAX_REPLY_BYTES: usize = 1024 * 1024;
 const MAX_PENDING: i64 = 4096;
+const MAX_PER_DEVICE: i64 = 1024;
 const MAX_PER_SESSION: i64 = 256;
 const MAX_SAFE_INTEGER: i64 = (1 << 53) - 1;
 

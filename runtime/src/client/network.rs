@@ -159,7 +159,7 @@ fn code(err: &anyhow::Error) -> &'static str {
         }
         "request conflict" => "conflict",
         "unknown bot" => "unknown_bot",
-        "input too large" => "too_large",
+        "input too large" | "too_large" => "too_large",
         "bot disabled, session blocked or missing configuration" => "blocked",
         s if s.starts_with("session blocked") => "blocked",
         s if s.contains("busy") || s == "pending work limit reached" => "busy",
@@ -402,16 +402,19 @@ impl Shared {
                 text,
             } => {
                 let work = self
-                    .db
-                    .run(move |db| {
+                    .change_work(move |db, shared| {
                         let seq = match db.by_request(&device, &request_id)? {
-                            Some(old) => old.sender_seq,
+                            Some(old) => {
+                                if old.bot_id == bot && old.input["text"] == text {
+                                    shared.interrupt_submit(&old.work_id);
+                                }
+                                old.sender_seq
+                            }
                             None => db.next_seq(&bot, &device)?,
                         };
                         db.withdraw(&bot, &device, &request_id, seq, &json!({"text":text}))
                     })
                     .await?;
-                self.changed_work(&work.work_id);
                 return self.send(conn, encoded(Visible::from(&work))?).await;
             }
             Request::List { after } => Command::List { after },

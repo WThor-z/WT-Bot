@@ -597,6 +597,9 @@ async fn photo_is_versioned_private_to_paired_devices_and_can_be_cleared() {
         "forbidden"
     );
     let mut bad = submit.clone();
+    bad["avatarImage"] = json!(STANDARD.encode(vec![0; 65537]));
+    assert_eq!(client.request(&admin, bad).await["error"], "too_large");
+    let mut bad = submit.clone();
     bad["avatarImage"] = json!(STANDARD.encode("not a jpeg"));
     assert_eq!(
         client.request(&admin, bad).await["error"],

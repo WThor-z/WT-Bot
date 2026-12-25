@@ -54,7 +54,19 @@ pub struct Worker {
     reaped: watch::Receiver<Option<bool>>,
 }
 
+pub struct Incoming {
+    ready: mpsc::Receiver<()>,
+    inbox: Arc<Mutex<Inbox>>,
+}
+impl Incoming {
+    pub async fn recv(&mut self) -> Option<Value> {
+        self.ready.recv().await?;
+        self.inbox.lock().unwrap().pop()
+    }
+}
+
 struct Link {
+    inbox: Arc<Mutex<Inbox>>,
     out: Mutex<Outbox>,
     writable: Notify,
     stop: watch::Sender<bool>,
@@ -67,14 +79,19 @@ impl Worker {
         data_dir: &Path,
         role: &str,
         lock: &File,
-    ) -> Result<(Self, mpsc::Receiver<Value>)> {
+    ) -> Result<(Self, Incoming)> {
         ensure!(matches!(role, "chat" | "job"), "invalid worker role");
         let mut child = launch(node, script, data_dir, lock)?;
         let pid = child.id().context("worker exited before startup")?;
         let (stop, mut stopped) = watch::channel(false);
         let (done, reaped) = watch::channel(None);
         let (tx, rx) = mpsc::channel(queue::CAPACITY);
+        let rx = Incoming {
+            ready: rx,
+            inbox: Arc::default(),
+        };
         let link = Arc::new(Link {
+            inbox: rx.inbox.clone(),
             out: Mutex::default(),
             writable: Notify::new(),
             stop,
@@ -155,7 +172,18 @@ impl Worker {
         } else {
             RPC_TIMEOUT
         };
-        self.call_with_timeout(method, scope, body, limit).await
+        self.call_with_timeout(method, scope, body, limit, None)
+            .await
+    }
+
+    pub async fn submit(
+        &self,
+        scope: Scope,
+        body: Value,
+        dispatch: watch::Receiver<Option<String>>,
+    ) -> Result<Value> {
+        self.call_with_timeout("submit", Some(scope), body, RPC_TIMEOUT, Some(dispatch))
+            .await
     }
 
     async fn call_with_timeout(
@@ -164,6 +192,7 @@ impl Worker {
         scope: Option<Scope>,
         body: Value,
         limit: Duration,
+        dispatch: Option<watch::Receiver<Option<String>>>,
     ) -> Result<Value> {
         ensure!(self.is_alive(), "worker disconnected");
         let control = protocol::priority(method, scope.as_ref())?;
@@ -180,7 +209,7 @@ impl Worker {
             .out
             .lock()
             .unwrap()
-            .request(id.clone(), pending, frame)?;
+            .request(id.clone(), pending, frame, dispatch)?;
         self.link.writable.notify_one();
 
         // An abandoned mutation may already have reached Pi. Retire the
@@ -278,19 +307,56 @@ impl Link {
         result
     }
 
+    async fn write_frame(
+        &self,
+        pipe: &mut (impl AsyncWrite + Unpin),
+        frame: queue::Frame,
+    ) -> Result<()> {
+        let mut bytes = frame.bytes.as_slice();
+        if let Some((id, mut dispatch)) = frame.dispatch {
+            // Hold the watch read lock for one nonblocking poll only. A stop
+            // can still win while the pipe is full, but never split a frame.
+            let state = dispatch.clone();
+            let first = std::future::poll_fn(|cx| {
+                let current = state.borrow();
+                if current.is_none() {
+                    return std::task::Poll::Ready(Ok(None));
+                }
+                std::pin::Pin::new(&mut *pipe)
+                    .poll_write(cx, bytes)
+                    .map(|r| r.map(Some))
+            });
+            let count = tokio::select! {
+                biased;
+                _ = dispatch.changed() => None,
+                result = first => result?,
+            };
+            let Some(n) = count else {
+                if let Some(pending) = self.out.lock().unwrap().pending.remove(&id) {
+                    // No bytes crossed the boundary. Recheck the durable stop flag.
+                    let _ = pending.reply.send(Err(Code("busy".into()).into()));
+                }
+                return Ok(());
+            };
+            ensure!(n > 0, "worker pipe closed");
+            bytes = &bytes[n..];
+        }
+        pipe.write_all(bytes).await?;
+        Ok(())
+    }
+
     async fn write(&self, mut pipe: impl AsyncWrite + Unpin) -> Result<()> {
         loop {
             let frame = self.out.lock().unwrap().next();
             if let Some(frame) = frame {
-                timeout(RPC_TIMEOUT, pipe.write_all(&frame)).await??;
+                timeout(RPC_TIMEOUT, self.write_frame(&mut pipe, frame)).await??;
             } else {
                 self.writable.notified().await;
             }
         }
     }
 
-    async fn read(&self, mut pipe: impl AsyncRead + Unpin, tx: &mpsc::Sender<Value>) -> Result<()> {
-        let mut inbox = Inbox::default();
+    async fn read(&self, mut pipe: impl AsyncRead + Unpin, tx: &mpsc::Sender<()>) -> Result<()> {
         let mut ready = false;
         loop {
             let (mut frame, bytes) = protocol::read(&mut pipe).await?;
@@ -314,15 +380,16 @@ impl Link {
                 }
                 Some("call" | "event") if ready => {
                     protocol::check_incoming(&frame)?;
-                    if !inbox.admit(tx, &frame, bytes) {
+                    let progress = frame["event"] == "progress";
+                    if !self.inbox.lock().unwrap().admit(&mut frame, bytes) {
                         if frame["kind"] == "call" {
                             self.respond(protocol::response(&frame, Err("busy"))?)?;
-                        } else {
-                            ensure!(frame["event"] == "progress", "worker control queue full");
+                        } else if !progress {
+                            bail!("worker control queue full");
                         }
                         continue;
                     }
-                    tx.try_send(frame)
+                    tx.try_send(())
                         .map_err(|_| anyhow::anyhow!("worker receiver closed"))?;
                 }
                 _ => bail!("unexpected worker frame"),

@@ -224,21 +224,21 @@ impl Store {
             .query_row(
                 "SELECT s.session_id, c.version FROM sessions s
              JOIN bots b ON b.bot_id=?1 JOIN bot_versions c ON c.bot_id=b.bot_id
-             WHERE s.discussion_id=?2 AND s.role='chat' AND b.enabled=1 AND s.blocked_reason IS NULL
+             WHERE s.discussion_id=?2 AND s.role='chat' AND b.enabled=1 AND (?3 OR s.blocked_reason IS NULL)
              ORDER BY c.version DESC LIMIT 1",
-                params![bot_id, discussion_id],
+                params![bot_id, discussion_id, withdrawn],
                 |r| Ok((r.get(0)?, r.get(1)?)),
             )
             .context("bot disabled, session blocked or missing configuration")?;
         if !withdrawn {
-            let (total, local): (i64, i64) = tx.query_row(
-                "SELECT COUNT(*), COUNT(*) FILTER (WHERE session_id=?1)
+            let (total, local, device): (i64, i64, i64) = tx.query_row(
+                "SELECT COUNT(*), COUNT(*) FILTER (WHERE session_id=?1), COUNT(*) FILTER (WHERE device_id=?2)
                  FROM works WHERE role='chat' AND state IN ('queued','dispatching','admitted')",
-                [&session_id],
-                |r| Ok((r.get(0)?, r.get(1)?)),
+                params![session_id, device_id],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
             )?;
             ensure!(
-                total < MAX_PENDING && local < MAX_PER_SESSION,
+                total < MAX_PENDING && local < MAX_PER_SESSION && device < MAX_PER_DEVICE,
                 "pending work limit reached"
             );
         }

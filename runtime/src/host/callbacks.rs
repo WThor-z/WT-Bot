@@ -5,7 +5,6 @@ use std::{
     collections::HashMap,
     sync::{Arc, Mutex},
 };
-use tokio::sync::mpsc;
 use uuid::Uuid;
 
 use crate::{
@@ -229,7 +228,7 @@ async fn handle(
 
 pub(super) async fn pump(
     worker: Arc<Worker>,
-    mut rx: mpsc::Receiver<Value>,
+    mut rx: crate::worker::Incoming,
     shared: Shared,
     routes: Routes,
 ) {

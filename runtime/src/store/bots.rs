@@ -293,16 +293,16 @@ impl Store {
     pub fn create_bot(&mut self, bot_id: &str, config: &Value) -> Result<()> {
         let config = config_json(bot_id, 1, config)?;
         let tx = self.write()?;
-        let original: Option<String> = tx
+        let original: Option<(String, Option<String>)> = tx
             .query_row(
-                "SELECT config_json FROM bot_versions WHERE bot_id=?1 AND version=1",
+                "SELECT config_json, avatar_id FROM bot_versions WHERE bot_id=?1 AND version=1",
                 [bot_id],
-                |r| r.get(0),
+                |r| Ok((r.get(0)?, r.get(1)?)),
             )
             .optional()?;
-        if let Some(original) = original {
+        if let Some((original, avatar)) = original {
             ensure!(
-                original == config,
+                original == config && avatar.is_none(),
                 "bot already exists with different configuration"
             );
         } else {
